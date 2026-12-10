@@ -15,6 +15,7 @@ from app.models.chat import (
     ContextUpdate,
     ErrorType,
     ExternalResource,
+    HubTuning,
     Message,
     Metadata,
     PersonalizationSettings,
@@ -60,38 +61,39 @@ def _classification(needs_user_location: bool, location_only: bool = False) -> C
     )
 
 
-def _chat(conversation_context: list[ContextNote] | None, location_gate_enabled: bool | None = True) -> ChatRequest:
+def _chat(conversation_context: list[ContextNote] | None, location_gate: bool = True) -> ChatRequest:
     return ChatRequest(
         hub_id=1,
         message_id=1,
         message="When are the local elections?",
         personalization=PersonalizationSettings(external_resources=[_QUESTION, _HELPLINE]),
         conversation_context=conversation_context,
-        location_gate_enabled=location_gate_enabled,
+        hub_tuning=HubTuning(required_context=["location"] if location_gate else []),
     )
 
 
 @pytest.mark.parametrize(
-    ("conversation_context", "location_gate_enabled", "needs_user_location", "expected"),
+    ("conversation_context", "location_gate", "needs_user_location", "expected"),
     [
         ([], True, True, True),
         # the cms always sends the notes; a hub without the gate searches the question as written
         ([], False, True, False),
-        ([], None, True, False),
         # the gate without notes to hold a location still refuses: a note is the only way through
         (None, True, True, True),
         # the only note kept is the location, and the rewriter already folded it into the question
         ([ContextNote(id="n1", text="Lives in Nairobi, Kenya")], True, True, False),
+        # a note of another type holds no location
+        ([ContextNote(id="n1", type="other", text="Is a teacher")], True, True, True),
         ([], True, False, False),
     ],
 )
 def test_user_location_missing(
     conversation_context: list[ContextNote] | None,
-    location_gate_enabled: bool | None,
+    location_gate: bool,
     needs_user_location: bool,
     expected: bool,
 ) -> None:
-    chat = _chat(conversation_context, location_gate_enabled)
+    chat = _chat(conversation_context, location_gate)
     assert _user_location_missing(chat, _classification(needs_user_location)) is expected
 
 
@@ -177,8 +179,8 @@ def _router(
 @patch("app.services.router.rag_router.errors.get_error_message")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_location_dependent_question_without_a_note_is_unanswered_without_retrieval(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -221,8 +223,8 @@ async def test_location_dependent_question_without_a_note_is_unanswered_without_
 @patch("app.services.router.rag_router.errors.get_error_message")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_location_dependent_question_with_a_note_is_searched(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -249,8 +251,8 @@ async def test_location_dependent_question_with_a_note_is_searched(
 @patch("app.services.router.rag_router.errors.get_error_message")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_question_naming_the_place_is_searched_with_the_note_its_own_turn_produced(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -284,8 +286,8 @@ async def test_question_naming_the_place_is_searched_with_the_note_its_own_turn_
 @patch("app.services.router.rag_router.errors.get_error_message")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_gate_refuses_when_extraction_outlasts_its_wait(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -310,8 +312,8 @@ async def test_gate_refuses_when_extraction_outlasts_its_wait(
 @patch("app.services.router.rag_router.errors.get_error_message")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_location_dependent_question_is_searched_when_the_gate_is_off(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -323,7 +325,7 @@ async def test_location_dependent_question_is_searched_when_the_gate_is_off(
     router, retrieve = _router(mock_config, mock_classifier_cls, mock_language)
 
     with patch.object(router, "_extract_context", new=AsyncMock(return_value=ContextExtraction())):
-        response = await router.route(_chat([], location_gate_enabled=False))
+        response = await router.route(_chat([], location_gate=False))
 
     assert response.error_type is None
     retrieve.assert_awaited_once()
@@ -455,8 +457,8 @@ def test_refusal_is_latest_assistant_turn(history: list[Message], expected: bool
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_bare_location_after_a_refusal_resumes_the_refused_question(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -494,8 +496,8 @@ async def test_bare_location_after_a_refusal_resumes_the_refused_question(
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_bare_location_resumes_a_refusal_whose_own_turn_stored_the_note(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -525,8 +527,8 @@ async def test_bare_location_resumes_a_refusal_whose_own_turn_stored_the_note(
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_a_new_question_after_a_refusal_is_routed_as_written(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -553,8 +555,8 @@ async def test_a_new_question_after_a_refusal_is_routed_as_written(
 
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_bare_location_without_a_refusal_stays_small_talk(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -593,8 +595,8 @@ async def test_bare_location_without_a_refusal_stays_small_talk(
 
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_small_talk_after_a_refusal_without_a_location_is_not_resumed(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -624,8 +626,8 @@ async def test_small_talk_after_a_refusal_without_a_location_is_not_resumed(
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_resume_outwaits_the_end_of_answer_extraction_budget(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -650,8 +652,8 @@ async def test_resume_outwaits_the_end_of_answer_extraction_budget(
 @patch("app.services.router.rag_router.CONVERSATION_CONTEXT_RESUME_WAIT_SECONDS", 0.05)
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_extraction_slower_than_the_resume_budget_routes_the_reply_as_written(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -683,8 +685,8 @@ async def test_extraction_slower_than_the_resume_budget_routes_the_reply_as_writ
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_a_refusal_already_resolved_by_a_note_is_not_resumed(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -727,8 +729,8 @@ async def test_a_refusal_already_resolved_by_a_note_is_not_resumed(
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_bare_location_the_classifier_calls_a_question_is_acknowledged_not_searched(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -765,8 +767,8 @@ async def test_bare_location_the_classifier_calls_a_question_is_acknowledged_not
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_a_location_that_also_asks_something_is_searched(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -792,8 +794,8 @@ async def test_a_location_that_also_asks_something_is_searched(
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_a_question_the_extractor_calls_location_only_is_still_searched(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -835,8 +837,8 @@ def _small_talk() -> ChatResponse:
 
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_a_resumed_opener_caught_early_acknowledges_the_location(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -866,8 +868,8 @@ async def test_a_resumed_opener_caught_early_acknowledges_the_location(
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_a_resumed_opener_the_classifier_calls_small_talk_acknowledges_the_location(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -898,8 +900,8 @@ async def test_a_resumed_opener_the_classifier_calls_small_talk_acknowledges_the
 
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_an_acknowledgment_that_may_abbreviate_a_place_is_confirmed_not_guessed(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -935,8 +937,8 @@ async def test_an_acknowledgment_that_may_abbreviate_a_place_is_confirmed_not_gu
 
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_a_place_abbreviation_is_confirmed_in_the_language_of_the_conversation(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -967,8 +969,8 @@ async def test_a_place_abbreviation_is_confirmed_in_the_language_of_the_conversa
 
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_a_bare_location_is_acknowledged_in_the_language_of_the_conversation(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -999,8 +1001,8 @@ async def test_a_bare_location_is_acknowledged_in_the_language_of_the_conversati
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_a_possible_place_after_the_welcome_is_confirmed_without_a_refusal(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -1031,8 +1033,8 @@ async def test_a_possible_place_after_the_welcome_is_confirmed_without_a_refusal
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_a_possible_place_is_ignored_once_a_location_is_known(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -1065,8 +1067,8 @@ async def test_a_possible_place_is_ignored_once_a_location_is_known(
 @patch("app.services.router.rag_router.CONVERSATION_CONTEXT_WAIT_SECONDS", 0.05)
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_small_talk_does_not_outwait_a_slow_extraction_to_be_confirmed(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -1093,8 +1095,8 @@ async def test_small_talk_does_not_outwait_a_slow_extraction_to_be_confirmed(
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_confirming_the_place_resumes_the_refused_question(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,
@@ -1123,8 +1125,8 @@ async def test_confirming_the_place_resumes_the_refused_question(
 @patch("app.services.router.rag_router.asyncio.to_thread")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.core.settings.load_hub_config")
+@patch("app.core.settings.load_llm_config")
 async def test_a_misspelled_repeat_of_the_noted_place_is_acknowledged_not_searched(
     mock_llm_config: MagicMock,
     mock_config: MagicMock,

@@ -3,7 +3,7 @@ require "rails_helper"
 RSpec.describe "WordPress ownership API", type: :request do
   let!(:user) { create(:user) }
   let(:headers) { auth_headers_for(user) }
-  let!(:hub) { create(:hub, users: [user], invite_code: "SOURCE") }
+  let!(:hub) { create(:hub, users: [user]) }
 
   let(:wordpress_params) do
     {

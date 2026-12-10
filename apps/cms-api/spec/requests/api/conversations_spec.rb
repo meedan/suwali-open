@@ -4,8 +4,8 @@ RSpec.describe "Conversations API", type: :request do
   let!(:user) { create(:user) }
   let!(:other_user) { create(:user, email: Faker::Internet.email) }
   let(:headers) { auth_headers_for(user) }
-  let!(:hub) { create(:hub, users: [user], invite_code: "CNVRST") }
-  let!(:other_hub) { create(:hub, users: [other_user], invite_code: "CNVRSN") }
+  let!(:hub) { create(:hub, users: [user]) }
+  let!(:other_hub) { create(:hub, users: [other_user]) }
 
   let(:valid_attributes) do
     {
@@ -101,7 +101,7 @@ RSpec.describe "Conversations API", type: :request do
       }.to_not change(Conversation, :count)
       expect(response).to have_http_status(:forbidden)
       json = JSON.parse(response.body)
-      expect(json["error"]).to eq("You're not allowed to perform this operation")
+      expect(json["error"]).to eq(I18n.t(:error_permission))
     end
 
     it "returns forbidden if a write super admin is not the participant of an internal conversation" do
@@ -257,7 +257,7 @@ RSpec.describe "Conversations API", type: :request do
       expect(response).to have_http_status(:ok)
       json = JSON.parse(response.body)
       expect(json["data"].size).to eq(3)
-      expect(json["data"].map { |d| d["title"] }).to include("My First Conversation", "Conversation 1", "Conversation 2")
+      expect(json["data"].map { |d| d["title"] }).to include(I18n.t(:default_conversation_title), "Conversation 1", "Conversation 2")
       expect(json["pagination"]).to be_present
       expect(json["pagination"]["total_count"]).to eq(3)
     end
@@ -267,7 +267,7 @@ RSpec.describe "Conversations API", type: :request do
 
       expect(response).to have_http_status(:ok)
       json = JSON.parse(response.body)
-      expect(json["data"].map { |d| d["title"] }).to contain_exactly("My First Conversation", "Conversation 1", "Conversation 2")
+      expect(json["data"].map { |d| d["title"] }).to contain_exactly(I18n.t(:default_conversation_title), "Conversation 1", "Conversation 2")
       expect(json["pagination"]).to include("target_record_id" => conversation.id, "total_count" => 3)
     end
 
@@ -286,7 +286,7 @@ RSpec.describe "Conversations API", type: :request do
       expect(response).to have_http_status(:ok)
       json = JSON.parse(response.body)
       expect(json["data"].size).to eq(6)
-      expect(json["data"].map { |d| d["title"] }).to include("My First Conversation", "Conversation 1", "Conversation 2", "Conversation 3")
+      expect(json["data"].map { |d| d["title"] }).to include(I18n.t(:default_conversation_title), "Conversation 1", "Conversation 2", "Conversation 3")
       expect(json["pagination"]).to be_present
       expect(json["pagination"]["total_count"]).to eq(6)
     end

@@ -78,6 +78,7 @@ const retryableErrorDocument: Document = {
   document_size: '1 KB',
   document_type: 'blog_post',
   external_url: 'https://example.org/post',
+  public_url: null,
   file_url: null,
   title: 'A document with a retryable error',
   summary: null,

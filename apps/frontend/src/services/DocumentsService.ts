@@ -35,6 +35,11 @@ export const updateDocumentSummary = async (documentId: number, summary: string)
   return response.data;
 };
 
+export const updateDocumentPublicUrl = async (documentId: number, publicUrl: string): Promise<Document> => {
+  const response = await NetworkLayer.patch<Document>(`/documents/${documentId}`, { document: { public_url: publicUrl } });
+  return response.data;
+};
+
 type RetryDocumentSyncResponse = {
   success: boolean;
 };

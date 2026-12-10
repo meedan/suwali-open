@@ -7,6 +7,7 @@ export type Document = {
   document_size: string;
   document_type: 'pdf' | 'doc' | 'blog_post' | 'docx' | 'txt' | 'rss_entry' | 'json' | 'md';
   external_url: string;
+  public_url: string | null;
   file_url: string | null;
   title: string;
   summary: string | null;

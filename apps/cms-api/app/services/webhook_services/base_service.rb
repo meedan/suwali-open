@@ -54,6 +54,7 @@ module WebhookServices
     end
 
     def find_or_create_conversation(external_user)
+      Sentry.set_tags(external_user_id: external_user.id) if defined?(Sentry)
       hub.conversations.current_for(external_user, platform_name).first_or_create do |conversation|
         conversation.title = (external_user.trusted_user ? external_user.display_name : "user-#{external_user.id}")
       end
@@ -68,7 +69,7 @@ module WebhookServices
         metadata[:replied_to_message_id] = replied_to.id if replied_to
       end
 
-      Message.create!(
+      message = Message.create!(
         conversation: conversation,
         body: message_data[:text],
         direction: :incoming,
@@ -77,6 +78,9 @@ module WebhookServices
         payload: message_data[:raw],
         metadata: metadata
       )
+      LogService.log(:info, "WebhookServices::BaseService",
+        "Received #{platform_name} message #{message.id} from #{conversation.participant_type} #{conversation.participant_id} in conversation #{conversation.id}")
+      message
     end
 
     def create_unsupported_message(conversation, message_data)
@@ -143,20 +147,40 @@ module WebhookServices
 
     def format_sources_message_text(message)
       documents_by_url = {}
-      # For now, we just return public-facing sources, so: documents from RSS feeds or websites
+      # Only documents with a public URL can be shared back to end users
       message.message_data_source_items.each do |mdsi|
         if mdsi.is_public_source_document?
           # Only add if we haven't seen this URL before (ensures uniqueness)
-          documents_by_url[mdsi.item.external_url] ||= mdsi.item
+          documents_by_url[mdsi.item.public_url] ||= mdsi.item
         end
       end
       return I18n.with_locale(message.conversation.language) { I18n.t(:message_no_public_sources_available_for_answer) } if documents_by_url.empty?
 
-      text = documents_by_url.map { |url, document| [document.title, document.content_snippet, url].reject { |part| part.to_s.empty? }.join("\n") }.join("\n\n")
+      text = documents_by_url.map { |url, document| [entry_title(document), document.content_snippet, url].reject { |part| part.to_s.empty? }.join("\n") }.join("\n\n")
       # If a full digest of long items overflows the platform text limit, drop the snippets
       # (falling back to the title + URL format) rather than truncating mid-entry.
-      text = documents_by_url.map { |url, document| "#{document.title}\n#{url}" }.join("\n\n") if text.length > MAX_TEXT_MESSAGE_LENGTH
+      return text if fits_in_message?(text)
+
+      entries = documents_by_url.map { |url, document| "#{entry_title(document)}\n#{url}" }
+      text = entries.join("\n\n")
+      return text if fits_in_message?(text)
+
+      # Still too long: drop whole entries from the end and say how many were left out
+      (entries.length - 1).downto(1) do |kept|
+        more = I18n.with_locale(message.conversation.language) { I18n.t(:message_sources_more, count: entries.length - kept) }
+        text = [*entries.first(kept), more].join("\n\n")
+        break if fits_in_message?(text)
+      end
       text
+    end
+
+    def fits_in_message?(text)
+      text.length <= MAX_TEXT_MESSAGE_LENGTH
+    end
+
+    # Same cap as topic notifications, so one entry (title + public URL) always fits one SMS
+    def entry_title(document)
+      document.title.to_s.truncate(Message::NOTIFICATION_TITLE_MAX_LENGTH, separator: " ", omission: "…")
     end
 
     def handle_button_callback(callback_data, conversation, callback_payload)
@@ -167,7 +191,7 @@ module WebhookServices
 
       if callback_data.start_with?("see_sources_")
         source_message_id = callback_data.sub("see_sources_", "").to_i
-        source_message = Message.includes(message_data_source_items: {item: :source}).find_by(id: source_message_id, conversation: conversation)
+        source_message = Message.includes(message_data_source_items: :item).find_by(id: source_message_id, conversation: conversation)
 
         if source_message&.has_public_source_documents?
           create_sources_message(conversation, source_message, callback_payload)

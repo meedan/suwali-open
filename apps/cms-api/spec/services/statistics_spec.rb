@@ -480,14 +480,14 @@ RSpec.describe StatisticsService, type: :service do
     let(:latest_bucket) { Time.now.beginning_of_week }
     let(:deepfakes) { create(:topic, hub: hub, name: "Deepfake detection") }
     let(:vaccines) { create(:topic, hub: hub, name: "Vaccines") }
-    let(:public_source) { create(:source, hub: hub, source_type: :rss_feed) }
+    let(:source) { create(:source, hub: hub) }
 
     def subscribe(topic, count = 1, target_hub = hub)
       count.times { create(:topic_subscription, topic: topic, external_user: create(:external_user, hub: target_hub, external_id: SecureRandom.hex)) }
     end
 
-    def document_about(topic, at, source: public_source, active: true)
-      document = create(:document, source: source, active: active)
+    def document_about(topic, at, public_url: "https://example.com/article", active: true)
+      document = create(:document, source: source, public_url: public_url, active: active)
       create(:topic_item, topic: topic, item: document, created_at: at)
     end
 
@@ -525,7 +525,7 @@ RSpec.describe StatisticsService, type: :service do
     it "only counts documents that notify subscribers" do
       subscribe(deepfakes)
       document_about(deepfakes, latest_bucket + 1.hour)
-      document_about(deepfakes, latest_bucket + 2.hours, source: create(:source, hub: hub, source_type: :google_drive_folder))
+      document_about(deepfakes, latest_bucket + 2.hours, public_url: nil)
       document_about(deepfakes, latest_bucket + 3.hours, active: false)
       create(:topic_item, topic: deepfakes, item: create(:notebook, hub: hub), created_at: latest_bucket + 4.hours)
 
@@ -543,7 +543,7 @@ RSpec.describe StatisticsService, type: :service do
       other_hub = create(:hub)
       subscribe(create(:topic, hub: other_hub, name: "Deepfake detection"), 5, other_hub)
       subscribe(deepfakes)
-      other_document = create(:document, source: create(:source, hub: other_hub, source_type: :rss_feed))
+      other_document = create(:document, :with_public_url, source: create(:source, hub: other_hub))
       # Only a validation keeps a foreign hub's document off this topic, so bypass it to prove the
       # query does not rely on that validation having held
       TopicItem.new(topic: deepfakes, item: other_document, created_at: latest_bucket + 1.hour).save(validate: false)

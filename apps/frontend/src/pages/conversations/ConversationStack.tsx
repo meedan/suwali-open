@@ -9,7 +9,6 @@ import type { Participant } from "@customTypes/participant";
 import type { User } from "@customTypes/user";
 
 import { getConversationTitle } from "@helpers/conversation";
-import { getUserFallback } from "@helpers/user";
 
 import { mutateEditConversationTitle, sendMessage } from "@services/ConversationsService";
 
@@ -133,10 +132,10 @@ const ConversationHeader = ({
           className={clsx(styles.headerTitle, { [styles.hidden]: !open })}
           icon={user &&
             <Avatar
-              editor
+              stroke
               name={user?.name}
+              email={user?.email}
               picture={user?.profile_picture_url}
-              fallback={getUserFallback(user?.name, user?.email)}
             />
           }
           value={conversationTitle}

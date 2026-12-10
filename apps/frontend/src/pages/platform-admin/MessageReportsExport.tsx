@@ -7,14 +7,14 @@ import { fetchAdminHubs, fetchAdminMessageReports } from '@services/AdminService
 
 import usePageTitle from '@hooks/usePageTitle';
 
-import Button, { ButtonLink } from '@ui-components/input/Button';
-import Icon from '@ui-components/layout/Icon';
+import Button from '@ui-components/input/Button';
 
 import styles from './Dashboard.module.css';
 import HubSelect from './HubSelect';
 import pageStyles from './MessageReportsExport.module.css';
 import MessageReportsTable from './MessageReportsTable';
-import tableStyles from './MessageReportsTable.module.css';
+import PageHeader from './PageHeader';
+import adminStyles from './PlatformAdmin.module.css';
 import useAdminExport from './useAdminExport';
 
 const ALL_HUBS = '0';
@@ -22,11 +22,6 @@ const ALL_HUBS = '0';
 const positiveInteger = (value: string | null) => (value && /^[1-9]\d*$/.test(value) ? value : null);
 
 const messages = defineMessages({
-  backLink: {
-    id: 'global.adminDashboardTitle',
-    defaultMessage: 'Admin dashboard',
-    description: 'Title for the admin dashboard page or link to the dashboard',
-  },
   hubLabel: {
     id: 'admin.messageReportsExport.hubLabel',
     defaultMessage: 'Hub',
@@ -97,25 +92,15 @@ const MessageReportsExport = () => {
 
   return (
     <main className={styles.adminDashboardContainer}>
-      <header>
-        <div className={pageStyles.titleRow}>
-          <ButtonLink
-            aria-label={intl.formatMessage(messages.backLink)}
-            className={pageStyles.backButton}
-            iconLeft={<Icon id="arrow_left" aria-hidden />}
-            size="large"
-            themeMode
-            variant="filled"
-            to="/platform-admin"
-          />
+      <PageHeader
+        title={(
           <FormattedMessage
             id="admin.messageReportsExport.pageTitle"
             defaultMessage="Message reports"
             description="Browser page title and heading for the page that lists and exports message reports"
-            tagName="h1"
           />
-        </div>
-      </header>
+        )}
+      />
       <section>
         <fieldset className="form-sections">
           <HubSelect
@@ -152,7 +137,7 @@ const MessageReportsExport = () => {
           <>
             <MessageReportsTable reports={reports.data} />
             {reports.pagination.total_pages > 1 && (
-              <div className={tableStyles.pager}>
+              <div className={adminStyles.pager}>
                 <Button
                   label={<FormattedMessage id="global.previous" defaultMessage="Previous" description="Generic button or label text for navigating back" />}
                   onClick={() => setPage(page - 1)}

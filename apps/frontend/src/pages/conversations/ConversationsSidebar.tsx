@@ -7,7 +7,6 @@ import type { Conversation, ConversationFrom } from "@customTypes/conversation";
 
 import { getPlatformIcon, getPlatformName, platformIconNeedsInlineSvg } from "@helpers/conversation";
 import { getLastPath, removeLastPath } from "@helpers/lastPath";
-import { getUserFallback } from "@helpers/user";
 
 import { createConversation, deleteConversation } from '@services/ConversationsService';
 
@@ -257,11 +256,11 @@ const ConversationsSidebar = ({
             icon={
               conversation.participant?.type === 'User' ?
                 <Avatar
-                  editor
-                  iconLayout
+                  size="xsmall"
+                  stroke
                   name={conversation.participant.name}
+                  email={conversation.participant.email}
                   picture={conversation.participant.profile_picture_url}
-                  fallback={getUserFallback(conversation.participant.name, conversation.participant.email)}
                 />
                 :
                 <Tooltip content={

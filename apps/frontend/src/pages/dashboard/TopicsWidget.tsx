@@ -88,7 +88,7 @@ const TopicsWidget = ({ onExpand, onHide }: {
         context={ topic ? (
           <FormattedMessage
             id="global.asksThisMonthUsingDocuments"
-            defaultMessage="{asks, plural, one {# ask} other {# asks}} this month, using {documents, plural, one {# document} other {# documents}}"
+            defaultMessage="{asks, plural, one {{documents, plural, one {{asks, number} ask this month, using # document} other {{asks, number} ask this month, using # documents}}} other {{documents, plural, one {{asks, number} asks this month, using # document} other {{asks, number} asks this month, using # documents}}}}"
             description="Number of questions asked about a topic this month and how many documents answered them"
             values={{ asks, documents }}
           />

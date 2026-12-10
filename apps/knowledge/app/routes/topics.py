@@ -1,8 +1,8 @@
 from fastapi import APIRouter
 from loguru import logger
 
-from app.core.config import Config
-from app.core.llm_config import LLMConfig
+from app.core.context import hub_id_context
+from app.core.settings import load_settings
 from app.models.topics import ExtractTopicsRequest, ExtractTopicsResponse
 from app.services.document import Document
 from app.services.topic_extractor import TopicExtractor
@@ -28,6 +28,7 @@ async def extract_topics(payload: ExtractTopicsRequest) -> ExtractTopicsResponse
         )
         return ExtractTopicsResponse(topics=[])
 
-    # extract() is best-effort and returns [] on LLM failures.
-    topics = await TopicExtractor(config=Config(), llm_config=LLMConfig()).extract(text, payload.existing_topics)
+    # extract() is best-effort and returns [] on LLM failures; its language detection reads the hub from the context
+    with hub_id_context(payload.hub_id):
+        topics = await TopicExtractor(settings=load_settings(payload.hub_id)).extract(text, payload.existing_topics)
     return ExtractTopicsResponse(topics=topics)

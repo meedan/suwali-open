@@ -7,7 +7,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Source } from '@customTypes/source';
 
 import { getCurrentSetupStep } from '@helpers/hub';
-import { getUserFallback } from "@helpers/user";
 
 import { updateProfile } from "@services/ProfileService";
 import { fetchSources } from '@services/SourcesService';
@@ -137,8 +136,8 @@ const ProfileSetupForm = ({ onSuccess }: ProfileSetupFormProps) => {
         </div>
         <ProfilePhotoUploader
           pictureUrl={session.user?.profile_picture_url}
-          name={session.user?.name}
-          fallbackText={getUserFallback(name, session.user?.email)}
+          name={name}
+          email={session.user?.email}
           previewUrl={previewUrl}
           fileInputRef={fileInputRef}
           handleFileChange={handleFileChange}

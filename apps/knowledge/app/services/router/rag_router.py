@@ -4,7 +4,9 @@ import re
 import sys
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future
 from difflib import SequenceMatcher
+from functools import partial
 from typing import Any, NamedTuple
 
 from langchain_core.language_models import LanguageModelInput
@@ -14,16 +16,18 @@ from langchain_core.runnables import Runnable
 from loguru import logger
 
 from app.core import errors
-from app.core.config import Config
 from app.core.constants import (
-    ANSWER_TARGET_MAX_CHARS,
     CONVERSATION_CONTEXT_RESUME_WAIT_SECONDS,
     CONVERSATION_CONTEXT_WAIT_SECONDS,
     PLAIN_TEXT_ONLY_INSTRUCTION,
+    QUESTION_TOPICS_WAIT_SECONDS,
 )
-from app.core.context import pipeline_step
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.context import hub_id_context, pipeline_step
+from app.core.context_notes import LOCATION, notes_of_type
+from app.core.llm_config import create_chat_model
 from app.core.logging import publish_metric
+from app.core.output_parsing import strip_citation_markers
+from app.core.settings import load_settings
 from app.models.chat import (
     AddContextNote,
     ChatRequest,
@@ -43,6 +47,7 @@ from app.models.chat import (
 from app.services import directive_gate, language
 from app.services.answer_judge import AnswerJudge
 from app.services.context_extractor import ContextExtraction, ConversationContextExtractor, note_place_parts
+from app.services.document import normalize_stored_topics
 from app.services.language import CHAT_MESSAGE_PREVIEW, LANGUAGE_NAMES
 from app.services.neo4j_timing import neo4j_stage
 from app.services.personalization import (
@@ -54,7 +59,7 @@ from app.services.personalization import (
 from app.services.personalization import (
     prompt as personalization_prompt,
 )
-from app.services.retriever import Retriever, extract_and_reconcile_cited_ids
+from app.services.retriever import Retriever, extract_and_reconcile_cited_ids, strip_cited_sources_tag
 from app.services.rewriter import HistoryAwareQuestionRewriter, Rewriter
 from app.services.router.aggregator import ResultAggregator
 from app.services.router.classifier import QueryClassifier
@@ -213,13 +218,15 @@ def _error_metadata(metadata: Metadata) -> Metadata:
 def _user_location_missing(chat: ChatRequest, classification: ClassificationResult) -> bool:
     """The answer needs the user's location and the conversation has none to offer.
 
-    The gate is a hub feature (location_gate_enabled, sent by the cms like recency_first_enabled): off, a
+    The gate is "location" in the hub's required_context (HubTuning, sent by the cms): without it, a
     location-dependent question is searched as written, with whatever notes the rewriter could fold in.
-    On, it is refused until a note exists. The only note kept is the user's location
-    (CONVERSATION_CONTEXT_MAX_NOTES), so any note is a location, and the rewriter has already folded it
-    into the question.
+    With it, it is refused until a location note exists, which the rewriter has already folded into the question.
     """
-    return bool(chat.location_gate_enabled) and not chat.conversation_context and classification.needs_user_location
+    return (
+        LOCATION in chat.hub_tuning.required_context
+        and not notes_of_type(chat.conversation_context, LOCATION)
+        and classification.needs_user_location
+    )
 
 
 def _pending_location_question(chat: ChatRequest) -> tuple[str, list[Message]] | None:
@@ -257,6 +264,7 @@ def _places_without_note_containers(places: list[str], notes: list[ContextNote] 
     then the areas that contain it, comma-separated, smallest first. Only the parts around a place that was
     itself extracted are dropped, so a question about the country alone keeps it.
     """
+    notes = notes_of_type(notes, LOCATION)
     if not places or not notes:
         return places
     lowered = [place.casefold() for place in places if place.strip()]
@@ -295,8 +303,8 @@ def _notes_after_updates(notes: list[ContextNote], updates: list[ContextUpdate])
     """The notes as the cms will store them once it applies the updates; added notes get placeholder ids."""
     removed = {update.id for update in updates if isinstance(update, RemoveContextNote)}
     kept = [note for note in notes if note.id not in removed]
-    added = [update.text for update in updates if isinstance(update, AddContextNote)]
-    return kept + [ContextNote(id=f"pending-{i}", text=text) for i, text in enumerate(added)]
+    added = [update for update in updates if isinstance(update, AddContextNote)]
+    return kept + [ContextNote(id=f"pending-{i}", type=add.type, text=add.text) for i, add in enumerate(added)]
 
 
 def _repeats_note_place(message: str, notes: list[ContextNote] | None) -> bool:
@@ -306,6 +314,7 @@ def _repeats_note_place(message: str, notes: list[ContextNote] | None) -> bool:
     Only capitalized words after the note's first are candidates, so the verb phrase ("Lives in") never matches.
     A script without capitals has no candidates and leaves the reply to the extractor.
     """
+    notes = notes_of_type(notes, LOCATION)
     words = re.findall(r"\w+", message.casefold())
     if not notes or "?" in message or not 1 <= len(words) <= _PLACE_REPLY_MAX_WORDS:
         return False
@@ -383,26 +392,25 @@ class RAGRouter:
         self._context_task: asyncio.Task[ContextExtraction] | None = None
         # set while routing a resumed question: if it asks nothing, the location reply is acknowledged
         self._location_resumed = False
-        self.config = Config()
-        self.llm_config = LLMConfig()
+        self.settings = load_settings(hub_id)
 
-        self.classifier = QueryClassifier()
+        self.classifier = QueryClassifier(self.settings)
         self.unified_classifier_decomposer: UnifiedClassifierDecomposer | None = None
-        if self.config.router_unified_classifier_decomposer:
-            self.unified_classifier_decomposer = UnifiedClassifierDecomposer()
+        if self.settings.hub.router_unified_classifier_decomposer:
+            self.unified_classifier_decomposer = UnifiedClassifierDecomposer(self.settings)
             logger.debug("UnifiedClassifierDecomposer enabled")
         self.internal_handler: InternalKBHandler | None = None
         self.enrichers: list[KnowledgeHandler] = []
 
-        if self.config.router_enable_internal_kb:
-            self.internal_handler = InternalKBHandler()
+        if self.settings.hub.router_enable_internal_kb:
+            self.internal_handler = InternalKBHandler(self.settings.hub)
             logger.debug("InternalKBHandler enabled")
 
-        if self.config.router_enable_yago:
-            self.enrichers.append(YAGOHandler())
+        if self.settings.hub.router_enable_yago:
+            self.enrichers.append(YAGOHandler(settings=self.settings))
             logger.debug("YAGOHandler (enricher) enabled")
 
-        parallel = self.config.router_parallel_execution
+        parallel = self.settings.hub.router_parallel_execution
         self.enricher_aggregator = ResultAggregator(self.enrichers, parallel=parallel)
 
     def _notify(self, status: str, payload: dict[str, Any] | None = None) -> None:
@@ -418,53 +426,58 @@ class RAGRouter:
         return response
 
     async def route(self, chat: ChatRequest) -> ChatResponse:
-        # try to extract context before preflight so non-questions are included
-        context_task: asyncio.Task[ContextExtraction] | None = None
-        if chat.conversation_context is not None:
-            self._message_language = asyncio.get_running_loop().create_future()
-            context_task = asyncio.create_task(
-                self._extract_context(
-                    chat.message,
-                    list(chat.history or []),
-                    list(chat.conversation_context),
-                    self._message_language,
+        # components without an LLMConfig of their own (language detection, error messages) load this hub's;
+        # the context-extraction task is created inside, so it inherits the hub context too
+        with hub_id_context(self.hub_id):
+            # try to extract context before preflight so non-questions are included
+            context_task: asyncio.Task[ContextExtraction] | None = None
+            if chat.conversation_context is not None:
+                self._message_language = asyncio.get_running_loop().create_future()
+                context_task = asyncio.create_task(
+                    self._extract_context(
+                        chat.message,
+                        list(chat.history or []),
+                        list(chat.conversation_context),
+                        self._message_language,
+                    )
                 )
-            )
 
-        self._context_task = context_task
-        resumed_chat: ChatRequest | None = None
-        try:
-            if context_task is not None:
-                resumed_chat = await self._resume_refused_question(chat, context_task)
-            if resumed_chat is not None:
-                # the extraction describes the bare reply, not the question being resumed
-                self._context_task = None
-                self._location_resumed = True
-                response = await self._route(resumed_chat)
-            else:
-                response = await self._route(chat)
-        except BaseException:
-            if context_task is not None:
-                context_task.cancel()
-            raise
-        finally:
-            self._resolve_message_language(None)
-            self._context_task = None
-            self._location_resumed = False
-
-        if context_task is not None:
+            self._context_task = context_task
+            resumed_chat: ChatRequest | None = None
             try:
-                extraction = await asyncio.wait_for(context_task, timeout=CONVERSATION_CONTEXT_WAIT_SECONDS)
-                response.context_updates = extraction.updates
-            except TimeoutError:
-                logger.opt(exception=sys.exc_info()).warning(
-                    "Conversation context extraction timed out, returning no updates"
-                )
-        if resumed_chat is not None:
-            if response.metadata is None:
-                response.metadata = Metadata()
-            response.metadata.location_question_resumed = True
-        return response
+                if context_task is not None:
+                    resumed_chat = await self._resume_refused_question(chat, context_task)
+                if resumed_chat is not None:
+                    # the extraction describes the bare reply, not the question being resumed
+                    self._context_task = None
+                    self._location_resumed = True
+                    response = await self._route(resumed_chat)
+                else:
+                    response = await self._route(chat)
+            except BaseException:
+                if context_task is not None:
+                    context_task.cancel()
+                raise
+            finally:
+                self._resolve_message_language(None)
+                self._context_task = None
+                self._location_resumed = False
+
+            if context_task is not None:
+                try:
+                    extraction = await asyncio.wait_for(context_task, timeout=CONVERSATION_CONTEXT_WAIT_SECONDS)
+                    response.context_updates = extraction.updates
+                except TimeoutError:
+                    logger.opt(exception=sys.exc_info()).warning(
+                        "Conversation context extraction timed out, returning no updates"
+                    )
+            if resumed_chat is not None:
+                if response.metadata is None:
+                    response.metadata = Metadata()
+                response.metadata.location_question_resumed = True
+            # parse_sources_from_answer cleans cited answers before judging; this covers every other path
+            response.answer = strip_cited_sources_tag(strip_citation_markers(response.answer))
+            return response
 
     async def _resume_refused_question(
         self, chat: ChatRequest, context_task: asyncio.Task[ContextExtraction]
@@ -486,7 +499,7 @@ class RAGRouter:
         pending = _pending_location_question(chat)
         if pending is None:
             return None
-        if chat.conversation_context and not _refusal_is_latest_assistant_turn(chat):
+        if notes_of_type(chat.conversation_context, LOCATION) and not _refusal_is_latest_assistant_turn(chat):
             return None
 
         # the extractor waits for the message language that preflight resolves; the bare reply skips preflight
@@ -505,7 +518,7 @@ class RAGRouter:
         added = any(isinstance(update, AddContextNote) for update in updates)
         location_only = extraction.location_only or _repeats_note_place(chat.message, chat.conversation_context)
         # a reply repeating a location the note already holds adds nothing, and still answers the refusal
-        if not location_only or not (added or chat.conversation_context):
+        if not location_only or not (added or notes_of_type(chat.conversation_context, LOCATION)):
             return None
 
         question, history_before = pending
@@ -528,7 +541,7 @@ class RAGRouter:
         holds a location has nothing to confirm, and a reply of more than a word or two is not an abbreviation,
         so neither waits for the extractor.
         """
-        if self._context_task is None or chat.conversation_context:
+        if self._context_task is None or notes_of_type(chat.conversation_context, LOCATION):
             return None
         if len(chat.message.split()) > _CONFIRM_PLACE_MAX_WORDS:
             return None
@@ -660,7 +673,7 @@ class RAGRouter:
     ) -> ContextExtraction:
         try:
             content_language = await message_language
-            return await ConversationContextExtractor(llm_config=self.llm_config).extract(
+            return await ConversationContextExtractor(llm_config=self.settings.llm).extract(
                 message, history, notes, content_language=content_language
             )
         except Exception as e:
@@ -681,16 +694,25 @@ class RAGRouter:
             return self._ensure_classification_metadata(await self._internal_error_response(chat, e))
 
         query_text = rewrite.metadata.rewritten_question or chat.message
+        extracted: Future[list[str]] = Future()
+        question_topics = partial(self._question_topics_in_hub, extracted, chat.existing_topics)
         async with asyncio.TaskGroup() as tg:
-            answer_task = tg.create_task(self._answer(chat, rewrite, start_time))
+            answer_task = tg.create_task(self._answer(chat, rewrite, start_time, question_topics))
             topics_task = tg.create_task(
                 self._extract_topics(query_text, chat.existing_topics, content_language=pre.lang)
             )
+            topics_task.add_done_callback(lambda t: extracted.set_result([] if t.cancelled() else t.result()))
 
         response = answer_task.result()
         if self._should_extract_topics(response) and not response.topics:
             response.topics = topics_task.result()
         return self._ensure_classification_metadata(response)
+
+    @staticmethod
+    def _question_topics_in_hub(extracted: "Future[list[str]]", existing_topics: list[str]) -> list[str]:
+        topics = extracted.result(timeout=QUESTION_TOPICS_WAIT_SECONDS)
+        in_hub = set(normalize_stored_topics(existing_topics))
+        return [topic for topic in normalize_stored_topics(topics) if topic in in_hub]
 
     async def _extract_topics(
         self,
@@ -699,10 +721,10 @@ class RAGRouter:
         *,
         content_language: str | None = None,
     ) -> list[str]:
-        if not self.config.topic_extraction_enabled:
+        if not self.settings.hub.topic_extraction_enabled:
             return []
         try:
-            return await TopicExtractor(config=self.config, llm_config=self.llm_config).extract(
+            return await TopicExtractor(settings=self.settings).extract(
                 query,
                 existing_topics,
                 content_language=content_language,
@@ -718,12 +740,12 @@ class RAGRouter:
         *,
         content_language: str | None = None,
     ) -> list[str]:
-        if not self.config.topic_extraction_enabled or not sub_queries:
+        if not self.settings.hub.topic_extraction_enabled or not sub_queries:
             return []
         per_query = await asyncio.gather(
             *(self._extract_topics(sq.query, existing_topics, content_language=content_language) for sq in sub_queries)
         )
-        return self._merge_subquery_topics(per_query, self.config.topic_extraction_max_count)
+        return self._merge_subquery_topics(per_query, self.settings.hub.topic_extraction_max_count)
 
     @staticmethod
     def _merge_subquery_topics(per_query: Sequence[list[str]], limit: int) -> list[str]:
@@ -879,8 +901,7 @@ class RAGRouter:
                     history=original_history,
                     personalization=chat.personalization,
                     conversation_context=chat.conversation_context,
-                    recency_first_enabled=chat.recency_first_enabled,
-                    location_gate_enabled=chat.location_gate_enabled,
+                    hub_tuning=chat.hub_tuning,
                 )
                 with pipeline_step(DurationKey.UNIFIED_CLASSIFICATION_DECOMPOSITION):
                     result = await classifier_decomposer.analyze(original_message, ctx)
@@ -906,7 +927,13 @@ class RAGRouter:
             unified_decomposition_result=unified_decomposition_result,
         )
 
-    async def _answer(self, chat: ChatRequest, rewrite: _RewriteResult, start_time: float) -> ChatResponse:
+    async def _answer(
+        self,
+        chat: ChatRequest,
+        rewrite: _RewriteResult,
+        start_time: float,
+        question_topics: Callable[[], list[str]] | None = None,
+    ) -> ChatResponse:
         try:
             lang = rewrite.lang
             lang_confidence = rewrite.lang_confidence
@@ -931,11 +958,11 @@ class RAGRouter:
                 history=chat.history,
                 personalization=chat.personalization,
                 conversation_context=chat.conversation_context,
-                recency_first_enabled=chat.recency_first_enabled,
-                location_gate_enabled=chat.location_gate_enabled,
+                hub_tuning=chat.hub_tuning,
+                question_topics=question_topics,
             )
 
-            use_llm = self.config.router_use_llm_classifier
+            use_llm = self.settings.hub.router_use_llm_classifier
 
             # classification already done in the parallel path above
             if classification is None:
@@ -1008,7 +1035,7 @@ class RAGRouter:
             if not any(p.strip() for p in places):
                 note_places = [
                     place
-                    for note in chat.conversation_context or []
+                    for note in notes_of_type(chat.conversation_context, LOCATION)
                     for place in self.classifier.extract_place_names(note.text, lang)
                 ]
             context.place_entities = _boost_places(places, note_places, chat.conversation_context)
@@ -1102,11 +1129,11 @@ class RAGRouter:
 
             if unified_decomposition_result is not None:
                 decomposition_result = unified_decomposition_result
-                metadata_dict["router_decomposition_attempted"] = self.config.router_enable_decomposition
+                metadata_dict["router_decomposition_attempted"] = self.settings.hub.router_enable_decomposition
                 metadata_dict["router_decomposition_used"] = decomposition_result.should_decompose
                 metadata_dict["router_decomposition_reasoning"] = decomposition_result.reasoning
-            elif self.config.router_enable_decomposition:
-                decomposer = QueryDecomposer()
+            elif self.settings.hub.router_enable_decomposition:
+                decomposer = QueryDecomposer(self.settings)
 
                 t = time.perf_counter()
                 with pipeline_step(DurationKey.DECOMPOSITION_ANALYSIS):
@@ -1138,12 +1165,15 @@ class RAGRouter:
                     f"(reasoning={decomposition_result.reasoning!r})"
                 )
                 metadata_dict["router_decomposition_subquery_count"] = len(decomposition_result.sub_queries)
+                # the whole question's topics would filter out documents a sub-query needs
+                context.question_topics = None
 
                 self._notify("searching_sources")
 
                 executor = SubQueryExecutor(
                     enrichers=self.enrichers,
                     internal_handler=self.internal_handler,
+                    settings=self.settings,
                 )
 
                 async with asyncio.TaskGroup() as tg:
@@ -1177,7 +1207,7 @@ class RAGRouter:
 
                 metadata_dict["router_decomposition_total_latency_ms"] = execution_result.total_latency_ms
 
-                synthesizer = ResponseSynthesizer()
+                synthesizer = ResponseSynthesizer(self.settings.llm)
                 t = time.perf_counter()
                 with pipeline_step(DurationKey.SYNTHESIS):
                     answer, synthesis_metadata = await synthesizer.synthesize_from_subqueries(
@@ -1185,6 +1215,8 @@ class RAGRouter:
                         sub_results=execution_result.results,
                         language=_reply_language(chat, lang),
                         script=context.detected_script,
+                        election_guardrails=chat.hub_tuning.election_guardrails,
+                        answer_length=chat.hub_tuning.answer_length,
                     )
                 duration_details[DurationKey.SYNTHESIS] = (time.perf_counter() - t) * 1000
 
@@ -1259,6 +1291,7 @@ class RAGRouter:
                     recency_first_used=recency_first_used_val,
                     recency_first_window_days=recency_first_window_val,
                     recency_first_fallback_used=recency_first_fallback_val,
+                    question_topics_outcome="decomposed",
                     router_decomposition_used=True,
                     router_subquery_count=len(decomposition_result.sub_queries),
                     router_subquery_answered_count=synthesis_metadata.get("subquery_answered_count"),
@@ -1372,6 +1405,9 @@ class RAGRouter:
                     metadata_dict["recency_first_fallback_used"] = internal_result.metadata.get(
                         "recency_first_fallback_used"
                     )
+                    metadata_dict["question_topics_searched"] = internal_result.metadata.get("question_topics_searched")
+                    metadata_dict["question_topics_answered"] = internal_result.metadata.get("question_topics_answered")
+                    metadata_dict["question_topics_outcome"] = internal_result.metadata.get("question_topics_outcome")
                     metadata_dict["answer_model"] = internal_result.metadata.get("answer_model")
                     metadata_dict["llm_fallback_used"] = internal_result.metadata.get("llm_fallback_used")
 
@@ -1412,6 +1448,9 @@ class RAGRouter:
                 recency_first_used=metadata_dict.get("recency_first_used"),
                 recency_first_window_days=metadata_dict.get("recency_first_window_days"),
                 recency_first_fallback_used=metadata_dict.get("recency_first_fallback_used"),
+                question_topics_searched=metadata_dict.get("question_topics_searched"),
+                question_topics_answered=metadata_dict.get("question_topics_answered"),
+                question_topics_outcome=metadata_dict.get("question_topics_outcome"),
                 answer_model=metadata_dict.get("answer_model"),
                 llm_fallback_used=metadata_dict.get("llm_fallback_used"),
                 router_decomposition_used=decomposition_result.should_decompose,
@@ -1556,7 +1595,7 @@ class RAGRouter:
         messages.append(("user", chat.message))
 
         try:
-            llm = create_chat_model(self.llm_config.llm_scenario_reply, self.llm_config)
+            llm = create_chat_model(self.settings.llm.llm_scenario_reply, self.settings.llm)
             response = await llm.ainvoke(messages)
             answer = str(response.content).strip()
             answer = await self._enforce_reply_language(answer, reply_lang, messages, llm)
@@ -1565,7 +1604,7 @@ class RAGRouter:
                 answer,
                 directive_gate.profile_texts(persona_in_scope),
                 what="Scenario reply",
-                llm_config=self.llm_config,
+                llm_config=self.settings.llm,
                 marked=directive_gate.marked_values(resources),
             )
             answer = errors.strip_description_contacts(answer, resources)
@@ -1639,7 +1678,7 @@ class RAGRouter:
         ]
 
         try:
-            llm = create_chat_model(self.llm_config.llm_error_handler, self.llm_config)
+            llm = create_chat_model(self.settings.llm.llm_error_handler, self.settings.llm)
             response = await llm.ainvoke(messages)
             return str(response.content).strip()
         except Exception as e:
@@ -1739,7 +1778,7 @@ class RAGRouter:
         messages.append(("user", chat.message))
 
         try:
-            llm = create_chat_model(self.llm_config.llm_error_handler, self.llm_config)
+            llm = create_chat_model(self.settings.llm.llm_error_handler, self.settings.llm)
             response = await llm.ainvoke(messages)
             answer = str(response.content).strip()
             answer = await self._enforce_reply_language(answer, reply_lang, messages, llm)
@@ -1748,7 +1787,7 @@ class RAGRouter:
                 answer,
                 directive_gate.profile_texts(persona_in_scope),
                 what="Role description reply",
-                llm_config=self.llm_config,
+                llm_config=self.settings.llm,
                 marked=directive_gate.marked_values(role_resources),
             )
             answer = errors.strip_description_contacts(answer, role_resources)
@@ -1850,14 +1889,16 @@ class RAGRouter:
         elif located:
             # the user's words never reach this reply: a misread question would be answered from model knowledge.
             # the note is all an acknowledgment needs
-            messages.append(("user", "\n".join(note.text for note in chat.conversation_context or [])))
+            messages.append(
+                ("user", "\n".join(note.text for note in notes_of_type(chat.conversation_context, LOCATION)))
+            )
         else:
             if chat.history:
                 messages.extend((msg.role.value, msg.content) for msg in chat.history[-4:])
             messages.append(("user", chat.message))
 
         try:
-            llm = create_chat_model(self.llm_config.llm_error_handler, self.llm_config)
+            llm = create_chat_model(self.settings.llm.llm_error_handler, self.settings.llm)
             response = await llm.ainvoke(messages)
             answer = str(response.content).strip()
             answer = await self._enforce_reply_language(answer, reply_lang, messages, llm)
@@ -1866,7 +1907,7 @@ class RAGRouter:
                 answer,
                 directive_gate.profile_texts(chat.personalization, include_resources=False),
                 what="Conversational reply",
-                llm_config=self.llm_config,
+                llm_config=self.settings.llm,
             )
         except Exception as e:
             logger.warning(f"Conversational reply LLM call failed: {e}")
@@ -2093,6 +2134,7 @@ class RAGRouter:
             message=chat.message,
             history=None,
             personalization=chat.personalization,
+            hub_tuning=chat.hub_tuning,
         )
 
         try:
@@ -2111,124 +2153,97 @@ class RAGRouter:
                 temporal_context=temporal_context,
                 person_names=context.person_entities or None,
                 place_names=context.place_entities or None,
+                settings=self.settings,
             )
 
             self._notify("searching_sources")
 
-            retrieval_start = time.perf_counter()
-            with neo4j_stage(DurationKey.RETRIEVAL):
-                if is_topical:
-                    # the bare topic drops constraints like place or period, so retrieve on the rewritten message
-                    chunks = await asyncio.to_thread(retriever.retrieve_for_topical_summary, chat.message, metadata)
-                else:
-                    chunks = await asyncio.to_thread(
-                        retriever.retrieve_for_synthesis, chat.message, synthesis_ctx, metadata
-                    )
-            retrieval_ms = (time.perf_counter() - retrieval_start) * 1000
-
-            if not chunks:
-                logger.info(f"{'Topical' if is_topical else 'Synthesis'} retrieval returned no chunks")
-                final_metadata = Metadata(
-                    answerable=True,
-                    retriever_detected_lang=lang,
-                    language=lang,
-                    **rewriter_metadata_fields(metadata),
-                    synthesis_chunks_used=0,
-                    **classification_metadata_fields(
-                        intent=QueryIntent.SYNTHESIS,
-                        temporal=temporal_context,
-                        synthesis=synthesis_ctx,
-                    ),
-                )
-                error_type = ErrorType.NO_ANSWER_AVAILABLE
-                msg = errors.get_error_message(
-                    error_type,
-                    _reply_language(chat, lang),
-                    external_resources=unanswerable_resources,
-                    question=chat.message,
-                    notes=chat.conversation_context,
-                    force_all_resources=False,
-                )
-                return ChatResponse(error_type=error_type, answer=msg, metadata=final_metadata)
-
-            # truncate chunks to fit the summarizer's token budget
-            max_chars = self.config.summarizer_max_input_chars
-            trimmed: list[str] = []
-            total_chars = 0
-            for chunk in chunks:
-                if total_chars + len(chunk) > max_chars:
-                    break
-                trimmed.append(chunk)
-                total_chars += len(chunk)
-
-            if len(trimmed) < len(chunks):
-                logger.info(
-                    f"Trimmed synthesis chunks from {len(chunks)} to {len(trimmed)} to fit {max_chars} char budget"
-                )
-                chunks = trimmed
-
-            logger.info(f"Synthesizing {'topical summary' if is_topical else 'digest'} from {len(chunks)} chunks")
-            summarization_start = time.perf_counter()
-            summarizer = Summarizer(
-                chunks,
-                request_sources=True,
-                target_max_chars=ANSWER_TARGET_MAX_CHARS,
-                topical=is_topical,
-                language=_reply_language(chat, lang),
-                request=chat.message,
-            )
-            with pipeline_step(DurationKey.SUMMARIZATION):
-                summary = await asyncio.to_thread(summarizer.run)
-            summary, cited_ids = extract_and_reconcile_cited_ids(summary, metadata.document_ids_used)
-            summarization_ms = (time.perf_counter() - summarization_start) * 1000
-
             if duration_details is None:
                 duration_details = {}
-            duration_details[DurationKey.RETRIEVAL] = retrieval_ms
-            duration_details[DurationKey.SUMMARIZATION] = summarization_ms
+            topics_fields: dict[str, Any] = {}
+            filtered = None
+            if is_topical and context.question_topics:
+                filtered = await self._question_topics_summary(
+                    chat,
+                    context.question_topics,
+                    retriever,
+                    classification,
+                    lang,
+                    metadata,
+                    duration_details,
+                    topics_fields,
+                )
 
-            # synthesis: reject via answer judge (markup / quality)
-            self._notify("evaluating_results")
-            judge_start = time.perf_counter()
-            with pipeline_step(DurationKey.ANSWER_JUDGING):
-                judge_result = await asyncio.to_thread(
-                    AnswerJudge().evaluate,
-                    question=chat.message,
-                    answer=summary,
-                    context=chunks,
-                    temporal_context=classification.temporal,
-                    language=lang,
-                    cited_sources=cited_ids,
-                    source_document_ids=metadata.document_ids_used or [],
-                    is_synthesis=True,
+            if filtered is not None:
+                metadata, chunks, summary, cited_ids = filtered
+            else:
+                retrieval_start = time.perf_counter()
+                with neo4j_stage(DurationKey.RETRIEVAL):
+                    if is_topical:
+                        # the bare topic drops constraints like place or period, so retrieve on the rewritten message
+                        chunks = await asyncio.to_thread(retriever.retrieve_for_topical_summary, chat.message, metadata)
+                    else:
+                        chunks = await asyncio.to_thread(
+                            retriever.retrieve_for_synthesis, chat.message, synthesis_ctx, metadata
+                        )
+                duration_details[DurationKey.RETRIEVAL] = (time.perf_counter() - retrieval_start) * 1000
+
+                if not chunks:
+                    logger.info(f"{'Topical' if is_topical else 'Synthesis'} retrieval returned no chunks")
+                    final_metadata = Metadata(
+                        answerable=True,
+                        retriever_detected_lang=lang,
+                        language=lang,
+                        **rewriter_metadata_fields(metadata),
+                        synthesis_chunks_used=0,
+                        **topics_fields,
+                        **classification_metadata_fields(
+                            intent=QueryIntent.SYNTHESIS,
+                            temporal=temporal_context,
+                            synthesis=synthesis_ctx,
+                        ),
+                    )
+                    error_type = ErrorType.NO_ANSWER_AVAILABLE
+                    msg = errors.get_error_message(
+                        error_type,
+                        _reply_language(chat, lang),
+                        external_resources=unanswerable_resources,
+                        question=chat.message,
+                        notes=chat.conversation_context,
+                        force_all_resources=False,
+                    )
+                    return ChatResponse(error_type=error_type, answer=msg, metadata=final_metadata)
+
+                chunks, judged, cited_ids = await self._summarize_and_judge(
+                    chunks, chat, classification, lang, is_topical, metadata, duration_details
                 )
-            if not judge_result:
-                duration_details[DurationKey.ANSWER_JUDGING] = (time.perf_counter() - judge_start) * 1000
-                logger.warning("Synthesis summary rejected by semantic answer judge")
-                final_metadata = Metadata(
-                    answerable=True,
-                    retriever_detected_lang=lang,
-                    language=lang,
-                    **rewriter_metadata_fields(metadata),
-                    synthesis_chunks_used=len(chunks),
-                    duration_details=duration_details,
-                    **classification_metadata_fields(
-                        intent=QueryIntent.SYNTHESIS,
-                        temporal=temporal_context,
-                        synthesis=synthesis_ctx,
-                    ),
-                )
-                error_type = ErrorType.NO_ANSWER_AVAILABLE
-                msg = errors.get_error_message(
-                    error_type,
-                    _reply_language(chat, lang),
-                    external_resources=unanswerable_resources,
-                    question=chat.message,
-                    notes=chat.conversation_context,
-                    force_all_resources=False,
-                )
-                return ChatResponse(error_type=error_type, answer=msg, metadata=final_metadata)
-            duration_details[DurationKey.ANSWER_JUDGING] = (time.perf_counter() - judge_start) * 1000
+                if judged is None:
+                    logger.warning("Synthesis summary rejected by semantic answer judge")
+                    final_metadata = Metadata(
+                        answerable=True,
+                        retriever_detected_lang=lang,
+                        language=lang,
+                        **rewriter_metadata_fields(metadata),
+                        synthesis_chunks_used=len(chunks),
+                        duration_details=duration_details,
+                        **topics_fields,
+                        **classification_metadata_fields(
+                            intent=QueryIntent.SYNTHESIS,
+                            temporal=temporal_context,
+                            synthesis=synthesis_ctx,
+                        ),
+                    )
+                    error_type = ErrorType.NO_ANSWER_AVAILABLE
+                    msg = errors.get_error_message(
+                        error_type,
+                        _reply_language(chat, lang),
+                        external_resources=unanswerable_resources,
+                        question=chat.message,
+                        notes=chat.conversation_context,
+                        force_all_resources=False,
+                    )
+                    return ChatResponse(error_type=error_type, answer=msg, metadata=final_metadata)
+                summary = judged
 
             final_metadata = Metadata(
                 answerable=True,
@@ -2241,6 +2256,7 @@ class RAGRouter:
                 retrieved_chunks=metadata.retrieved_chunks,
                 synthesis_chunks_used=len(chunks),
                 duration_details=duration_details,
+                **topics_fields,
                 **classification_metadata_fields(
                     intent=QueryIntent.SYNTHESIS,
                     temporal=temporal_context,
@@ -2281,6 +2297,133 @@ class RAGRouter:
                 ),
             )
 
+    async def _summarize_and_judge(
+        self,
+        chunks: list[str],
+        chat: ChatRequest,
+        classification: ClassificationResult,
+        lang: str | None,
+        is_topical: bool,
+        metadata: Metadata,
+        duration_details: dict[str, float],
+    ) -> tuple[list[str], str | None, list[str] | None]:
+        """Summarize the chunks that fit the budget; the summary is None when the judge rejects it."""
+        max_chars = self.settings.hub.summarizer_max_input_chars
+        trimmed: list[str] = []
+        total_chars = 0
+        for chunk in chunks:
+            if total_chars + len(chunk) > max_chars:
+                break
+            trimmed.append(chunk)
+            total_chars += len(chunk)
+
+        if len(trimmed) < len(chunks):
+            logger.info(f"Trimmed synthesis chunks from {len(chunks)} to {len(trimmed)} to fit {max_chars} char budget")
+            chunks = trimmed
+
+        logger.info(f"Synthesizing {'topical summary' if is_topical else 'digest'} from {len(chunks)} chunks")
+        summarization_start = time.perf_counter()
+        summarizer = Summarizer(
+            chunks,
+            request_sources=True,
+            answer_length=chat.hub_tuning.answer_length,
+            topical=is_topical,
+            language=_reply_language(chat, lang),
+            request=chat.message,
+            llm_config=self.settings.llm,
+        )
+        with pipeline_step(DurationKey.SUMMARIZATION):
+            summary = await asyncio.to_thread(summarizer.run)
+        summary, cited_ids = extract_and_reconcile_cited_ids(summary, metadata.document_ids_used)
+        duration_details[DurationKey.SUMMARIZATION] = (time.perf_counter() - summarization_start) * 1000
+
+        # synthesis: reject via answer judge (markup / quality)
+        self._notify("evaluating_results")
+        judge_start = time.perf_counter()
+        with pipeline_step(DurationKey.ANSWER_JUDGING):
+            judge_result = await asyncio.to_thread(
+                AnswerJudge(self.settings.llm).evaluate,
+                question=chat.message,
+                answer=summary,
+                context=chunks,
+                temporal_context=classification.temporal,
+                language=lang,
+                cited_sources=cited_ids,
+                source_document_ids=metadata.document_ids_used or [],
+                is_synthesis=True,
+                election_guardrails=chat.hub_tuning.election_guardrails,
+            )
+        duration_details[DurationKey.ANSWER_JUDGING] = (time.perf_counter() - judge_start) * 1000
+        return chunks, summary if judge_result else None, cited_ids
+
+    async def _question_topics_summary(
+        self,
+        chat: ChatRequest,
+        question_topics: Callable[[], list[str]],
+        retriever: Retriever,
+        classification: ClassificationResult,
+        lang: str | None,
+        metadata: Metadata,
+        duration_details: dict[str, float],
+        topics_fields: dict[str, Any],
+    ) -> tuple[Metadata, list[str], str, list[str] | None] | None:
+        """Topical summary from documents sharing a topic with the question, if the judge accepts it.
+
+        Returns its metadata, chunks, summary and cited IDs; ``topics_fields`` records the outcome either way.
+        """
+        start = time.perf_counter()
+        topics_fields["question_topics_outcome"] = "error"
+        try:
+            with neo4j_stage(DurationKey.QUESTION_TOPICS):
+                wait_start = time.perf_counter()
+                try:
+                    with pipeline_step(DurationKey.QUESTION_TOPICS_WAIT):
+                        topics = await asyncio.to_thread(question_topics)
+                except TimeoutError:
+                    topics_fields["question_topics_outcome"] = "timeout"
+                    return None
+                finally:
+                    duration_details[DurationKey.QUESTION_TOPICS_WAIT] = (time.perf_counter() - wait_start) * 1000
+                if not topics:
+                    topics_fields["question_topics_outcome"] = "no_topics"
+                    return None
+
+                topics_fields["question_topics_searched"] = topics
+                topics_fields["question_topics_answered"] = False
+                # a copy, so the fallback starts from the router's metadata
+                found = metadata.model_copy(deep=True)
+                durations: dict[str, float] = {}
+                retrieval_start = time.perf_counter()
+                chunks = await asyncio.to_thread(
+                    retriever.retrieve_for_topical_summary, chat.message, found, question_topics=topics
+                )
+                durations[DurationKey.RETRIEVAL] = (time.perf_counter() - retrieval_start) * 1000
+                if not chunks:
+                    topics_fields["question_topics_outcome"] = "empty"
+                    return None
+
+                chunks, summary, cited_ids = await self._summarize_and_judge(
+                    chunks, chat, classification, lang, True, found, durations
+                )
+                # as in chat, the judge time is kept only under QUESTION_TOPICS_JUDGING
+                duration_details[DurationKey.QUESTION_TOPICS_JUDGING] = durations.pop(DurationKey.ANSWER_JUDGING)
+                if summary is None:
+                    topics_fields["question_topics_outcome"] = "rejected"
+                    return None
+                duration_details.update(durations)
+                topics_fields["question_topics_answered"] = True
+                topics_fields["question_topics_outcome"] = "answered"
+                return found, chunks, summary, cited_ids
+        except Exception:
+            logger.opt(exception=sys.exc_info()).warning("Question topics summary failed")
+            return None
+        finally:
+            duration_details[DurationKey.QUESTION_TOPICS] = (time.perf_counter() - start) * 1000
+            logger.info(
+                f"Question topics summary: outcome={topics_fields['question_topics_outcome']}, "
+                f"topics={topics_fields.get('question_topics_searched')}"
+            )
+
     async def _generate_answer_from_enrichment(
         self,
         facts: list[str],
@@ -2305,7 +2448,7 @@ Question: {query}
 Provide a direct answer based only on the facts above. If the facts don't contain enough information to fully answer the question, say so.{language_instruction}"""
 
         try:
-            llm = create_chat_model(self.llm_config.llm_rag_router, self.llm_config)
+            llm = create_chat_model(self.settings.llm.llm_rag_router, self.settings.llm)
             response = await llm.ainvoke(prompt)
             return str(response.content)
 

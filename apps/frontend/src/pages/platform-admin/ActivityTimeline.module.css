@@ -1,0 +1,34 @@
+.activityTimeline {
+  summary {
+    align-items: center;
+    cursor: pointer;
+    display: flex;
+    gap: 8px;
+    list-style: none;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+
+    h2 {
+      font-size: var(--font-size-20);
+    }
+
+    svg {
+      font-size: var(--icon-size-20);
+      transition: transform 0.15s ease;
+    }
+
+    &:hover {
+      color: var(--link-color);
+    }
+  }
+
+  &[open] summary {
+    margin-block-end: 12px;
+
+    svg {
+      transform: rotate(90deg);
+    }
+  }
+}

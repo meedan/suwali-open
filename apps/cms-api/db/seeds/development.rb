@@ -147,7 +147,7 @@ module Seeds
 
     def first_conversation(participant_identifier)
       participant = @users.find { |user| user.email == participant_identifier }
-      Conversation.find_by(hub: @hub, participant: participant, title: "My First Conversation")
+      Conversation.find_by(hub: @hub, participant: participant, title: I18n.t(:default_conversation_title))
     end
 
     def add_to_notebook(message, notebook_name, participant_identifier)
@@ -181,6 +181,18 @@ module Seeds
       end
     end
 
+    # Links are only in the emails (see mailcatcher); seeded emails are skipped since re-inviting a member fails.
+    def create_invitations
+      @data["invitations"].each do |attrs|
+        next if @hub.hub_invitations.exists?(email: attrs["email"])
+        next if @hub.hub_memberships.approved.joins(:user).exists?(users: {email: attrs["email"]})
+
+        invited_by = @users.find { |user| user.email == attrs["invited_by"] }
+        invitation = @hub.hub_invitations.invite!(email: attrs["email"], role: attrs["role"], invited_by: invited_by)
+        invitation.update_columns(expires_at: 1.day.ago) if attrs["expired"]
+      end
+    end
+
     def populate_demo_hub
       create_external_users if data.key?("external_users")
       create_sources if data.key?("sources")
@@ -188,6 +200,7 @@ module Seeds
       create_notes if data.key?("notes")
       create_internal_messages if data.key?("messages_internal")
       create_messaging_integrations if data.key?("messaging_integrations")
+      create_invitations if data.key?("invitations")
     end
   end
 
@@ -209,7 +222,8 @@ module Seeds
       "notebooks",
       "notes",
       "messages_internal",
-      "messaging_integrations"
+      "messaging_integrations",
+      "invitations"
     ]
     meedan_hub_data = load_data(entities, "meedan_hub")
 
@@ -229,7 +243,8 @@ module Seeds
       "notebooks",
       "notes",
       "messages_internal",
-      "messaging_integrations"
+      "messaging_integrations",
+      "invitations"
     ]
     guardian_hub_data = load_data(entities, "guardian_hub")
 

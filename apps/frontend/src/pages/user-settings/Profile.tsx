@@ -2,8 +2,6 @@ import { useEffect, useState } from 'react';
 import { defineMessages, FormattedMessage, useIntl } from 'react-intl';
 import { useQuery } from '@tanstack/react-query';
 
-import { getUserFallback } from '@helpers/user';
-
 import { fetchMe, updateProfile } from '@services/ProfileService';
 
 import { useSession } from '@root/SessionContext';
@@ -73,7 +71,7 @@ const Profile = () => {
         <ProfilePhotoUploader
           pictureUrl={user?.profile_picture_url}
           name={user?.name}
-          fallbackText={getUserFallback(user?.name, user?.email)}
+          email={user?.email}
           previewUrl={previewUrl}
           fileInputRef={fileInputRef}
           handleFileChange={handleFileChange}

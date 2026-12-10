@@ -1,7 +1,7 @@
 require "rails_helper"
 
 RSpec.describe "Rate Limiting", type: :request do
-  let!(:hub) { create(:hub, invite_code: "ABC123") }
+  let!(:hub) { create(:hub) }
 
   around { |example| freeze_time { example.run } }
 
@@ -21,8 +21,7 @@ RSpec.describe "Rate Limiting", type: :request do
         user: {
           email: "user@example.com",
           password: "password123@",
-          password_confirmation: "password123@",
-          invite_code: "ABC123"
+          password_confirmation: "password123@"
         }
       }
 
@@ -43,8 +42,7 @@ RSpec.describe "Rate Limiting", type: :request do
         user: {
           email: "user@example.com",
           password: "password123@",
-          password_confirmation: "password123@",
-          invite_code: "ABC123"
+          password_confirmation: "password123@"
         }
       }
 
@@ -65,8 +63,7 @@ RSpec.describe "Rate Limiting", type: :request do
           user: {
             email: target_email,
             password: "password123@",
-            password_confirmation: "password123@",
-            invite_code: "ABC123"
+            password_confirmation: "password123@"
           }
         },
         as: :json,
@@ -84,53 +81,13 @@ RSpec.describe "Rate Limiting", type: :request do
     end
   end
 
-  describe "wrong invite code handling" do
-    it "returns 422 for wrong invite codes (not throttled separately)" do
-      wrong_params = {
-        user: {
-          email: "user@example.com",
-          password: "password123@",
-          password_confirmation: "password123@",
-          invite_code: "WRONG1"
-        }
-      }
-
-      # Wrong codes return 422, not throttled differently than valid requests
-      post "/api/signup", params: wrong_params, as: :json
-      expect(response).to have_http_status(:unprocessable_content)
-      expect(response.parsed_body["errors"][0]).to include("invite code")
-    end
-
-    it "wrong codes still count toward general rate limit" do
-      wrong_params = {
-        user: {
-          email: "user@example.com",
-          password: "password123@",
-          password_confirmation: "password123@",
-          invite_code: "WRONG1"
-        }
-      }
-
-      # Make 20 requests with wrong codes (hits general IP limit)
-      20.times do |i|
-        post "/api/signup", params: wrong_params.deep_merge(user: {email: "user#{i}@example.com"}), as: :json
-        expect(response).to have_http_status(:unprocessable_content)
-      end
-
-      # The 21st attempt (even with wrong code) should be throttled
-      post "/api/signup", params: wrong_params.deep_merge(user: {email: "user21@example.com"}), as: :json
-      expect(response).to have_http_status(:too_many_requests)
-    end
-  end
-
   describe "sign up endpoint throttling by IP" do
     it "throttles based on IP address" do
       valid_params = {
         user: {
           email: "user@example.com",
           password: "password123@",
-          password_confirmation: "password123@",
-          invite_code: "ABC123"
+          password_confirmation: "password123@"
         }
       }
 
@@ -307,6 +264,69 @@ RSpec.describe "Rate Limiting", type: :request do
     end
   end
 
+  describe "invitation lookup and accept throttling" do
+    it "throttles lookups by IP after 30 per 5 minutes" do
+      fill_throttle("invitations/ip", "1.2.3.4", 5.minutes, 30)
+
+      post "/api/invitations/lookup", params: {token: "anything"}, as: :json, headers: {"REMOTE_ADDR" => "1.2.3.4"}
+      expect(response).to have_http_status(:too_many_requests)
+    end
+
+    it "counts accepts against the same limit" do
+      fill_throttle("invitations/ip", "1.2.3.4", 5.minutes, 30)
+
+      post "/api/invitations/accept", params: {token: "anything"}, as: :json, headers: {"REMOTE_ADDR" => "1.2.3.4"}
+      expect(response).to have_http_status(:too_many_requests)
+    end
+
+    it "does not throttle lookups at or below the limit" do
+      fill_throttle("invitations/ip", "1.2.3.4", 5.minutes, 29)
+
+      post "/api/invitations/lookup", params: {token: "anything"}, as: :json, headers: {"REMOTE_ADDR" => "1.2.3.4"}
+      expect(response).not_to have_http_status(:too_many_requests)
+    end
+  end
+
+  describe "sending invitations throttling" do
+    let!(:user) { create(:user) }
+    let(:headers) { auth_headers_for(user) }
+
+    it "throttles new invitations by user after 50 per hour" do
+      fill_throttle("invitations/send/user", user.id, 1.hour, 50)
+
+      post "/api/hubs/#{hub.id}/invitations", params: {invitation: {email: "new@example.com"}}, headers: headers, as: :json
+      expect(response).to have_http_status(:too_many_requests)
+    end
+
+    it "keeps counting after signing in again" do
+      fill_throttle("invitations/send/user", user.id, 1.hour, 50)
+
+      post "/api/hubs/#{hub.id}/invitations", params: {invitation: {email: "new@example.com"}}, headers: auth_headers_for(user), as: :json
+      expect(response).to have_http_status(:too_many_requests)
+    end
+
+    it "does not throttle another user" do
+      fill_throttle("invitations/send/user", user.id, 1.hour, 50)
+
+      post "/api/hubs/#{hub.id}/invitations", params: {invitation: {email: "new@example.com"}}, headers: auth_headers_for(create(:user)), as: :json
+      expect(response).not_to have_http_status(:too_many_requests)
+    end
+
+    it "counts resends against the same limit" do
+      fill_throttle("invitations/send/user", user.id, 1.hour, 50)
+
+      post "/api/hubs/#{hub.id}/invitations/1/resend", headers: headers, as: :json
+      expect(response).to have_http_status(:too_many_requests)
+    end
+
+    it "does not throttle listing invitations" do
+      fill_throttle("invitations/send/user", user.id, 1.hour, 50)
+
+      get "/api/hubs/#{hub.id}/invitations", headers: headers
+      expect(response).not_to have_http_status(:too_many_requests)
+    end
+  end
+
   describe "sources/configure throttling" do
     let!(:user) { create(:user) }
     let(:headers) { auth_headers_for(user) }
@@ -336,6 +356,27 @@ RSpec.describe "Rate Limiting", type: :request do
       expect(response).to have_http_status(:too_many_requests)
 
       post "/api/sources/configure", headers: headers2, as: :json
+      expect(response).not_to have_http_status(:too_many_requests)
+    end
+  end
+
+  describe "hubs/tuning-preview throttling" do
+    let!(:user) { create(:user) }
+    let!(:hub) { create(:hub, users: [user]) }
+    let(:headers) { auth_headers_for(user) }
+    let(:token) { headers["Authorization"].split(" ").last }
+
+    it "throttles tuning previews by token after 20 per 10 minutes" do
+      fill_throttle("api/hubs/tuning-preview", token, 10.minutes, 20)
+
+      post "/api/hubs/#{hub.id}/tuning-preview", headers: headers, as: :json
+      expect(response).to have_http_status(:too_many_requests)
+    end
+
+    it "does not throttle tuning previews at or below the limit" do
+      fill_throttle("api/hubs/tuning-preview", token, 10.minutes, 19)
+
+      post "/api/hubs/#{hub.id}/tuning-preview", headers: headers, as: :json
       expect(response).not_to have_http_status(:too_many_requests)
     end
   end

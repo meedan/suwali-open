@@ -11,7 +11,7 @@ module Api
 
     def hub_detail
       hub = Hub.includes(:organization, :messaging_integrations).find(params[:id])
-      render json: hub_row(hub, single_hub_aggregates(hub))
+      render json: hub_row(hub, single_hub_aggregates(hub)).merge(profile_picture_url: hub.profile_picture_url, milestones: HubMilestonesService.new(hub.id).milestones)
     end
 
     def create_hub
@@ -57,12 +57,9 @@ module Api
 
     def hub_memberships
       memberships = HubMembership.where(hub_id: params[:id]).includes(:user, user: {profile_picture_attachment: :blob}).order(approved: :asc, created_at: :desc)
+      invited = accepted_invitations(memberships)
       render json: memberships.map { |m|
-        {
-          id: m.id,
-          role: m.role,
-          approved: m.approved,
-          created_at: m.created_at&.iso8601,
+        membership_json(m, invited).merge(
           user: {
             id: m.user.id,
             name: m.user.name,
@@ -73,18 +70,62 @@ module Api
             last_login_at: m.user.last_login_at&.iso8601,
             last_active_at: m.user.last_active_at&.iso8601
           }
+        )
+      }
+    end
+
+    def user_detail
+      user = User.find(params[:id])
+      invitations = HubInvitation.where(email: user.email).preload(:hub, :invited_by).order(created_at: :desc).to_a
+      memberships = user.hub_memberships.preload(:hub).order(created_at: :desc)
+      invited = accepted_invitations(memberships)
+
+      render json: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        profile_picture_url: user.profile_picture_url,
+        created_at: user.created_at&.iso8601,
+        confirmed: user.confirmed?,
+        confirmation_sent_at: user.confirmation_sent_at&.iso8601,
+        unconfirmed_email: user.unconfirmed_email,
+        # Locks lift on their own after unlock_in, so only an active one is reported.
+        locked_until: user.access_locked? ? (user.locked_at + User.unlock_in).iso8601 : nil,
+        failed_attempts: user.failed_attempts,
+        last_login_at: user.last_login_at&.iso8601,
+        last_active_at: user.last_active_at&.iso8601,
+        password_changed_at: user.password_changed_at&.iso8601,
+        super_admin: user.is_admin,
+        admin_write_access: user.admin_write_access,
+        milestones: UserMilestonesService.new(user, invitations).milestones,
+        memberships: memberships.map { |m|
+          membership_json(m, invited).merge(hub: {id: m.hub.id, name: m.hub.name, deletion_requested_at: m.hub.deletion_requested_at&.iso8601})
+        },
+        invitations: invitations.map { |invitation|
+          invitation.as_json.merge(hub: {id: invitation.hub.id, name: invitation.hub.name}, accepted_at: invitation.accepted_at&.iso8601)
         }
       }
+    end
+
+    def user_activity
+      render json: UserActivityService.new(User.find(params[:id])).timeline
+    end
+
+    def hub_invitations
+      invitations = Hub.find(params[:id]).hub_invitations.pending.preload(:invited_by).order(created_at: :desc)
+      # Admin-only: the shared as_json goes to hub admins, who mustn't learn which emails have accounts.
+      user_ids = User.where(email: invitations.map(&:email)).pluck(:email, :id).to_h
+      render json: invitations.map { |invitation| invitation.as_json.merge(user_id: user_ids[invitation.email]) }
     end
 
     def export_hubs
       aggregates = hub_aggregates
 
-      headers = ["ID", "Name", "Organization Name", "Plan", "Trial Active", "Trial Expired", "Trial Ends At", "Invite Code", "Created At", "Editors Count", "Active Users", "Max Messages", "Sources Count", "Max Sources", "Documents Count", "Max Documents"]
+      headers = ["ID", "Name", "Organization Name", "Plan", "Trial Active", "Trial Expired", "Trial Ends At", "Created At", "Editors Count", "Active Users", "Max Messages", "Sources Count", "Max Sources", "Documents Count", "Max Documents"]
 
       csv = CsvExporter.generate(headers: headers) do |csv|
         Hub.includes(:organization, :messaging_integrations).find_each do |hub|
-          csv << hub_row(hub, aggregates).values_at(:id, :name, :organization_name, :plan, :trial_active, :trial_expired, :trial_ends_at, :invite_code, :created_at, :users_count, :active_external_users_count, :max_messages, :sources_count, :max_sources, :documents_count, :max_documents)
+          csv << hub_row(hub, aggregates).values_at(:id, :name, :organization_name, :plan, :trial_active, :trial_expired, :trial_ends_at, :created_at, :users_count, :active_external_users_count, :max_messages, :sources_count, :max_sources, :documents_count, :max_documents)
         end
       end
 
@@ -114,6 +155,28 @@ module Api
       result = paginate(reports)
 
       render json: {data: result[:data].map { |report| message_report_row(report) }, pagination: result[:pagination]}
+    end
+
+    def users
+      users = User.with_attached_profile_picture.preload(hub_memberships: :hub).order(created_at: :desc, id: :desc)
+      term = params[:q].to_s.strip
+      if term.present?
+        pattern = "%#{User.sanitize_sql_like(term)}%"
+        users = users.where("users.email ILIKE :pattern OR users.name ILIKE :pattern", pattern: pattern)
+      end
+      result = paginate(users)
+
+      render json: {data: result[:data].map { |user| user_search_row(user) }, pagination: result[:pagination]}
+    end
+
+    # Counted in the database, so the totals stay right however many reports there are
+    def message_reports_by_hub
+      since = Time.zone.parse(params[:since].to_s) if params[:since].present?
+      reports = since ? MessageReport.made_since(since) : MessageReport.all
+      counts = reports.joins(message: :conversation).group("conversations.hub_id").count
+      names = Hub.where(id: counts.keys).pluck(:id, :name).to_h
+
+      render json: counts.sort_by { |_, count| -count }.map { |hub_id, count| {hub_id: hub_id, hub_name: names[hub_id], count: count} }
     end
 
     def unconfirmed_users
@@ -211,11 +274,7 @@ module Api
       service = PlatformStatisticsService.new(group_by: group_by || "week", from: from, to: to)
       lifecycle = HubLifecycleService.new
       render json: {
-        global_counts: service.global_counts.merge(
-          hubs_all_time: lifecycle.total_hub_count,
-          hubs_churned: lifecycle.churned_hub_count
-        ),
-        churned_hubs: lifecycle.churned_hubs,
+        global_counts: service.global_counts,
         documents_by_sync_status: service.documents_by_sync_status,
         messages_by_state: service.messages_by_state,
         questions_by_answered: service.questions_by_answered,
@@ -224,10 +283,32 @@ module Api
       }
     end
 
+    def platform_totals
+      from = params[:from].present? ? Time.zone.parse(params[:from]) : nil
+      to = params[:to].present? ? Time.zone.parse(params[:to]) : nil
+      service = PlatformTotalsService.new(from: from, to: to)
+      render json: {
+        hubs: service.hubs,
+        organizations: service.organizations,
+        end_users: service.end_users,
+        end_users_reached: service.end_users_reached,
+        questions: service.questions,
+        end_user_messages: service.end_user_messages,
+        end_users_counted_since: service.counted_since&.iso8601
+      }
+    end
+
+    def churned_hubs
+      render json: HubLifecycleService.new.churned_hubs
+    end
+
     def deleted_hub_detail
       summary = HubLifecycleService.new.deleted_hub_summary(params[:id].to_i)
       return render json: {error: I18n.t(:error_not_found)}, status: :not_found if summary.nil?
-      render json: summary.merge(activity: HubActivityService.new(params[:id].to_i).timeline)
+      render json: summary.merge(
+        milestones: HubMilestonesService.new(params[:id].to_i).milestones,
+        activity: HubActivityService.new(params[:id].to_i).timeline
+      )
     end
 
     def health
@@ -273,6 +354,21 @@ module Api
     end
 
     private
+
+    # Memberships don't record how they started, so an accepted invitation for the member's email to that hub stands in.
+    def accepted_invitations(memberships)
+      HubInvitation.accepted.where(hub_id: memberships.map(&:hub_id), email: memberships.map { |m| m.user.email.downcase }).pluck(:hub_id, :email).to_set
+    end
+
+    def membership_json(membership, accepted_invitations)
+      {
+        id: membership.id,
+        role: membership.role,
+        approved: membership.approved,
+        joined_via_invitation: accepted_invitations.include?([membership.hub_id, membership.user.email.downcase]),
+        created_at: membership.created_at&.iso8601
+      }
+    end
 
     def message_reports_scope(hub)
       hub ? MessageReport.in_hub(hub) : MessageReport.all
@@ -323,6 +419,8 @@ module Api
         memberships_count_by_hub: {hub.id => HubMembership.where(hub_id: hub.id).count},
         unconfirmed_editors_by_hub: {hub.id => HubMembership.joins(:user).where(hub_id: hub.id, users: {confirmed_at: nil}).count},
         unapproved_editors_by_hub: {hub.id => HubMembership.joins(:user).where(hub_id: hub.id, approved: false).where.not(users: {confirmed_at: nil}).count},
+        pending_invitations_by_hub: {hub.id => HubInvitation.pending.unexpired.where(hub_id: hub.id).count},
+        expired_invitations_by_hub: {hub.id => HubInvitation.pending.expired.where(hub_id: hub.id).count},
         active_users_by_hub: {hub.id => ExternalUser.active.where(hub_id: hub.id).count},
         sources_by_hub: {hub.id => Source.where(hub_id: hub.id).count},
         documents_by_hub: {hub.id => doc_count},
@@ -367,6 +465,8 @@ module Api
         memberships_count_by_hub: HubMembership.group(:hub_id).count,
         unconfirmed_editors_by_hub: HubMembership.joins(:user).where(users: {confirmed_at: nil}).group(:hub_id).count,
         unapproved_editors_by_hub: HubMembership.joins(:user).where(approved: false).where.not(users: {confirmed_at: nil}).group(:hub_id).count,
+        pending_invitations_by_hub: HubInvitation.pending.unexpired.group(:hub_id).count,
+        expired_invitations_by_hub: HubInvitation.pending.expired.group(:hub_id).count,
         active_users_by_hub: ExternalUser.active.group(:hub_id).count,
         sources_by_hub: Source.group(:hub_id).count,
         documents_by_hub: docs_by_hub,
@@ -386,11 +486,12 @@ module Api
         trial_active: hub.trial_active?,
         trial_expired: hub.trial_expired?,
         trial_ends_at: hub.trial_ends_at&.iso8601,
-        invite_code: hub.invite_code,
         created_at: hub.created_at&.iso8601,
         users_count: aggregates[:memberships_count_by_hub][hub.id] || 0,
         unconfirmed_editors_count: aggregates[:unconfirmed_editors_by_hub][hub.id] || 0,
         unapproved_editors_count: aggregates[:unapproved_editors_by_hub][hub.id] || 0,
+        pending_invitations_count: aggregates[:pending_invitations_by_hub][hub.id] || 0,
+        expired_invitations_count: aggregates[:expired_invitations_by_hub][hub.id] || 0,
         active_external_users_count: aggregates[:active_users_by_hub][hub.id] || 0,
         max_messages: hub.max_messages_for_plan,
         sources_count: aggregates[:sources_by_hub][hub.id] || 0,
@@ -403,10 +504,24 @@ module Api
         last_external_conversation_at: aggregates[:last_external_conversation_by_hub][hub.id]&.iso8601,
         trial_emails_enabled: hub.trial_emails_enabled,
         deletion_requested_at: hub.deletion_requested_at&.iso8601,
+        trial_deletion_due_at: hub.trial_deletion_due_at&.iso8601,
         custom_limits: hub.custom_limits,
         whatsapp_phone: hub.messaging_integrations.find { |m| m.platform == "whatsapp" && m.active? }&.get_credential(:phone_number),
         telegram_username: hub.messaging_integrations.find { |m| m.platform == "telegram" && m.active? }&.get_credential("bot_username"),
         signal_phone: hub.messaging_integrations.find { |m| m.platform == "signal" && m.active? }&.get_credential(:phone_number)
+      }
+    end
+
+    def user_search_row(user)
+      {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        profile_picture_url: user.profile_picture_url,
+        created_at: user.created_at&.iso8601,
+        confirmed: user.confirmed?,
+        last_active_at: user.last_active_at&.iso8601,
+        hubs: user.hub_memberships.map { |m| {id: m.hub.id, name: m.hub.name} }
       }
     end
 

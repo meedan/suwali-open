@@ -52,18 +52,18 @@ RSpec.describe MessageDataSourceItem, type: :model do
       described_class.create!(message: message, item: item)
     end
 
-    it "is true for an active document from a public source" do
-      document = create(:document, source: create(:source, source_type: :rss_feed))
+    it "is true for an active document with a public_url" do
+      document = create(:document, :with_public_url, source: create(:source, source_type: :uploaded_files))
       expect(mdsi_for(document).is_public_source_document?).to be(true)
     end
 
-    it "is false for a document from a non-public source" do
-      document = create(:document, source: create(:source, source_type: :google_drive_folder))
+    it "is false for a document without a public_url" do
+      document = create(:document, source: create(:source, source_type: :rss_feed), public_url: nil)
       expect(mdsi_for(document).is_public_source_document?).to be(false)
     end
 
-    it "is false for an inactive document from a public source" do
-      document = create(:document, source: create(:source, source_type: :website), active: false)
+    it "is false for an inactive document with a public_url" do
+      document = create(:document, :with_public_url, active: false)
       expect(mdsi_for(document).is_public_source_document?).to be(false)
     end
 

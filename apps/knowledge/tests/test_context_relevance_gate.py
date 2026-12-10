@@ -6,13 +6,14 @@ from unittest.mock import MagicMock, patch
 
 from neo4j import Record
 
-from app.core.config import Config
 from app.core.constants import RETRIEVED_CHUNKS_SEPARATOR
+from app.core.hub_config import HubConfig
 from app.services.context_relevance_gate import (
     ContextRelevanceGate,
     RelevanceFilteredRetriever,
     parse_chunk_score_pairs,
 )
+from tests.conftest import make_hub_config
 
 
 def _record(*, chunks: list[str], scores: list[float]) -> MagicMock:
@@ -35,15 +36,13 @@ class _FakeRetriever:
         return SimpleNamespace(records=self._records[:top_k], metadata={})
 
 
-def _config(**overrides: Any) -> Config:
+def _config(**overrides: Any) -> HubConfig:
     base: dict[str, Any] = {
-        "openai_api_key": "test-key",
-        "redis_url": "redis://localhost:6379/1",
         "retriever_relevance_gate_enabled": True,
         "retriever_relevance_shadow_mode": False,
     }
     base.update(overrides)
-    return Config.model_validate(base)
+    return make_hub_config(**base)
 
 
 def test_context_relevance_gate_filters_subject_drift_records() -> None:

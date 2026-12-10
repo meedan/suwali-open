@@ -4,7 +4,7 @@ from typing import Any
 
 from loguru import logger
 
-from app.core.config import Config
+from app.core.hub_config import HubConfig, current_hub_config
 from app.models.chat import ChatRequest
 from app.services.retriever import Retriever
 from app.services.router.handler import KnowledgeHandler
@@ -12,15 +12,15 @@ from app.services.router.models import HandlerResult, KnowledgeSource, QueryCont
 
 
 class InternalKBHandler(KnowledgeHandler):
-    def __init__(self) -> None:
-        self.config = Config()
+    def __init__(self, hub_config: HubConfig | None = None) -> None:
+        self.hub_config = hub_config or current_hub_config()
 
     @property
     def source(self) -> KnowledgeSource:
         return KnowledgeSource.INTERNAL_KB
 
     def is_enabled(self) -> bool:
-        return getattr(self.config, "router_enable_internal_kb", True)
+        return self.hub_config.router_enable_internal_kb
 
     def _retrieve(
         self,
@@ -44,6 +44,7 @@ class InternalKBHandler(KnowledgeHandler):
             history=None,  # already incorporated into rewritten query
             personalization=context.personalization,
             conversation_context=context.conversation_context,
+            hub_tuning=context.hub_tuning,
         )
 
         try:
@@ -60,7 +61,7 @@ class InternalKBHandler(KnowledgeHandler):
                 person_names=context.person_entities or None,
                 place_names=context.place_entities or None,
                 status_callback=status_callback,
-                recency_first_enabled=context.recency_first_enabled,
+                question_topics=context.question_topics,
             )
             response = retriever.run()
 
@@ -97,6 +98,9 @@ class InternalKBHandler(KnowledgeHandler):
                     "recency_first_used": response.metadata.recency_first_used,
                     "recency_first_window_days": response.metadata.recency_first_window_days,
                     "recency_first_fallback_used": response.metadata.recency_first_fallback_used,
+                    "question_topics_searched": response.metadata.question_topics_searched,
+                    "question_topics_answered": response.metadata.question_topics_answered,
+                    "question_topics_outcome": response.metadata.question_topics_outcome,
                     "answer_model": response.metadata.answer_model,
                     "llm_fallback_used": response.metadata.llm_fallback_used,
                     "duration_details": response.metadata.duration_details,

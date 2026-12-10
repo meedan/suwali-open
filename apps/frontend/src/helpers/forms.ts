@@ -74,11 +74,6 @@ export const validatePassword = (password: string) => {
   return re.test(password);
 };
 
-export const validateInviteCode = (inviteCode: string) => {
-  const re = /^[a-zA-Z0-9]{6}$/;
-  return inviteCode.trim() === '' || re.test(inviteCode);
-};
-
 export const validatePasswordStrength = (password: string) => {
     let score = 0;
     // Check password length

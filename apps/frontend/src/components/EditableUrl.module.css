@@ -1,0 +1,39 @@
+.display {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  min-height: 36px;
+  min-width: 0;
+
+  a {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .emptyButton {
+    font-style: italic;
+    font-weight: var(--font-weight-regular);
+    padding: 0;
+    text-decoration: underline;
+  }
+}
+
+.editing {
+  align-items: center;
+  display: flex;
+  flex: 1;
+  flex-flow: row nowrap;
+  gap: 8px;
+
+  .editInput {
+    flex: 1;
+  }
+
+  .editActions {
+    display: flex;
+    flex: 0 0 auto;
+    flex-flow: row nowrap;
+    gap: 4px;
+  }
+}

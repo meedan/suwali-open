@@ -273,14 +273,14 @@ def test_generate_preview_response_error_surfaces_resources(
 
 
 @patch("app.services.preview.language.detect")
-def test_preview_retriever_init_has_llm_config(mock_detect: MagicMock) -> None:
-    """Test that PreviewRetriever initializes llm_config required by _init_graph_rag."""
+def test_preview_retriever_init_has_settings(mock_detect: MagicMock) -> None:
+    """Test that PreviewRetriever initializes the settings required by _init_graph_rag."""
     mock_detect.return_value = ("en", 0.99)
 
     chat = ChatRequest(hub_id=0, message_id=0, message="test")
     retriever = PreviewRetriever(chat, "role_description")
 
-    assert retriever.llm_config is not None
+    assert retriever.settings is not None
     assert retriever.graph_rag is not None
 
 

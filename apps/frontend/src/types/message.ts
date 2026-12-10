@@ -53,7 +53,7 @@ export type Message = {
     step: 'parsing_question' | 'searching_sources' | 'evaluating_results',
     router_intent: 'purchase_subscribe' | 'speak_to_person' | 'question' | 'non_question' | 'location_noted',
     total_duration_ms: number,
-    context_updates?: { op: 'add' | 'remove', text: string }[],
+    context_updates?: { op: 'add' | 'remove', type?: string, text: string }[],
     delivery_error?: MessageDeliveryError,
   };
   data_source_items: DataSourceItem[],

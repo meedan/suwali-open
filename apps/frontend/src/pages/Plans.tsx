@@ -195,7 +195,7 @@ const Plans = () => {
             <div className={styles.freeTrialContent}>
               <FormattedMessage
                 id="global.daysRemaining"
-                defaultMessage="{days} {days, plural, one {Day} other {Days}} remaining on your {appName} free trial."
+                defaultMessage="{days, plural, one {# day remaining on your {appName} free trial.} other {# days remaining on your {appName} free trial.}}"
                 description="Message showing how many days are left in the free trial"
                 values={{ days: daysRemaining, appName: APP_NAME }}
                 tagName="h3"

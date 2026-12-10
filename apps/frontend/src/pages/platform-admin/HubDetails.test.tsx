@@ -3,7 +3,7 @@ import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider, useQueries, type UseQueryResult } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { ToastProvider } from '@hooks/useToast';
 
@@ -50,7 +50,6 @@ const mockHub = {
   trial_active: false,
   trial_expired: false,
   trial_ends_at: null,
-  invite_code: 'ABC123',
   created_at: '2024-01-01T00:00:00Z',
   users_count: 5,
   active_external_users_count: 10,
@@ -62,6 +61,8 @@ const mockHub = {
   document_errors_count: 0,
   unconfirmed_editors_count: 0,
   unapproved_editors_count: 0,
+  pending_invitations_count: 0,
+  expired_invitations_count: 0,
   custom_limits: null,
   whatsapp_phone: null,
   telegram_username: null,
@@ -69,6 +70,7 @@ const mockHub = {
   last_internal_conversation_at: '2024-06-15T10:30:00Z',
   last_external_conversation_at: null,
   last_document_added_at: null,
+  milestones: { source_added_at: null, second_editor_joined_at: null, messaging_connected_at: null, converted_to_paid_at: null },
 };
 
 const pendingResult = { data: undefined, isPending: true, error: null, status: 'pending' } as UseQueryResult<unknown, unknown>;
@@ -76,12 +78,12 @@ const emptyMembershipsResult = { data: [], isPending: false, error: null, status
 
 describe('HubDetails', () => {
   it('renders only a loading state when hub data has not loaded', () => {
-    vi.mocked(useQueries).mockReturnValue([pendingResult, emptyMembershipsResult, emptyMembershipsResult]);
+    vi.mocked(useQueries).mockReturnValue([pendingResult, emptyMembershipsResult, emptyMembershipsResult, emptyMembershipsResult]);
 
     renderWithProviders(<HubDetails />);
 
     expect(screen.getByText('Loading…')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Admin dashboard' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Active hubs' })).not.toBeInTheDocument();
     expect(screen.queryByText('Overview')).not.toBeInTheDocument();
     expect(screen.queryByText('Activity')).not.toBeInTheDocument();
   });
@@ -94,6 +96,7 @@ describe('HubDetails', () => {
         error: null,
         status: 'success',
       } as UseQueryResult<unknown, unknown>,
+      emptyMembershipsResult,
       emptyMembershipsResult,
       emptyMembershipsResult,
     ]);
@@ -109,22 +112,24 @@ describe('HubDetails', () => {
     expect(lastExternalLabel.closest('div')?.querySelector('dd svg')).toBeInTheDocument();
   });
 
-  it('renders the back link pointing to /platform-admin', () => {
+  it('renders the back link pointing to the hubs page', () => {
     vi.mocked(useQueries).mockReturnValue([
       { data: mockHub, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
+      emptyMembershipsResult,
       emptyMembershipsResult,
       emptyMembershipsResult,
     ]);
 
     renderWithProviders(<HubDetails />);
 
-    const backLink = screen.getByRole('link', { name: /admin dashboard/i });
-    expect(backLink).toHaveAttribute('href', '/platform-admin');
+    const backLink = screen.getByRole('link', { name: 'Active hubs' });
+    expect(backLink).toHaveAttribute('href', '/platform-admin/hubs');
   });
 
   it('links to the message reports for this hub', () => {
     vi.mocked(useQueries).mockReturnValue([
       { data: mockHub, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
+      emptyMembershipsResult,
       emptyMembershipsResult,
       emptyMembershipsResult,
     ]);
@@ -140,17 +145,19 @@ describe('HubDetails', () => {
       { data: mockHub, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
       emptyMembershipsResult,
       emptyMembershipsResult,
+      emptyMembershipsResult,
     ]);
 
     renderWithProviders(<HubDetails />);
 
-    expect(screen.getByRole('link', { name: 'Export hub conversations' }))
+    expect(screen.getByRole('link', { name: 'Export conversations' }))
       .toHaveAttribute('href', `/platform-admin/export-hub-conversations?hub_id=${mockHub.id}`);
   });
 
   it('shows the hub ID as a copy button in the header', () => {
     vi.mocked(useQueries).mockReturnValue([
       { data: mockHub, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
+      emptyMembershipsResult,
       emptyMembershipsResult,
       emptyMembershipsResult,
     ]);
@@ -165,6 +172,7 @@ describe('HubDetails', () => {
       { data: mockHub, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
       emptyMembershipsResult,
       emptyMembershipsResult,
+      emptyMembershipsResult,
     ]);
 
     renderWithProviders(<HubDetails />);
@@ -175,6 +183,7 @@ describe('HubDetails', () => {
   it('does not show custom limit edit buttons for non-enterprise plans', () => {
     vi.mocked(useQueries).mockReturnValue([
       { data: { ...mockHub, plan: 'pro' }, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
+      emptyMembershipsResult,
       emptyMembershipsResult,
       emptyMembershipsResult,
     ]);
@@ -191,6 +200,7 @@ describe('HubDetails', () => {
       { data: { ...mockHub, plan: 'enterprise' }, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
       emptyMembershipsResult,
       emptyMembershipsResult,
+      emptyMembershipsResult,
     ]);
 
     renderWithProviders(<HubDetails />);
@@ -205,6 +215,7 @@ describe('HubDetails', () => {
       { data: { ...mockHub, plan: 'pro', custom_limits: null }, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
       emptyMembershipsResult,
       emptyMembershipsResult,
+      emptyMembershipsResult,
     ]);
 
     renderWithProviders(<HubDetails />);
@@ -215,6 +226,7 @@ describe('HubDetails', () => {
   it('shows the SMS toggle checked when SMS is enabled', () => {
     vi.mocked(useQueries).mockReturnValue([
       { data: { ...mockHub, plan: 'standard', custom_limits: { sms: true } }, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
+      emptyMembershipsResult,
       emptyMembershipsResult,
       emptyMembershipsResult,
     ]);
@@ -229,6 +241,7 @@ describe('HubDetails', () => {
       { data: { ...mockHub, plan: 'subsidized', custom_limits: { sms: true } }, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
       emptyMembershipsResult,
       emptyMembershipsResult,
+      emptyMembershipsResult,
     ]);
 
     renderWithProviders(<HubDetails />);
@@ -240,6 +253,7 @@ describe('HubDetails', () => {
   it('shows document errors count without a status icon when errors are zero', () => {
     vi.mocked(useQueries).mockReturnValue([
       { data: { ...mockHub, document_errors_count: 0 }, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
+      emptyMembershipsResult,
       emptyMembershipsResult,
       emptyMembershipsResult,
     ]);
@@ -257,6 +271,7 @@ describe('HubDetails', () => {
       { data: { ...mockHub, document_errors_count: 3 }, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
       emptyMembershipsResult,
       emptyMembershipsResult,
+      emptyMembershipsResult,
     ]);
 
     renderWithProviders(<HubDetails />);
@@ -272,6 +287,7 @@ describe('HubDetails', () => {
       { data: { ...mockHub, plan: 'free' }, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
       emptyMembershipsResult,
       emptyMembershipsResult,
+      emptyMembershipsResult,
     ]);
 
     renderWithProviders(<HubDetails />);
@@ -284,6 +300,7 @@ describe('HubDetails', () => {
       { data: { ...mockHub, plan: 'enterprise' }, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
       emptyMembershipsResult,
       emptyMembershipsResult,
+      emptyMembershipsResult,
     ]);
 
     renderWithProviders(<HubDetails />);
@@ -294,6 +311,7 @@ describe('HubDetails', () => {
   it('shows the deletion scheduled indicator instead of the delete button when deletion is requested', () => {
     vi.mocked(useQueries).mockReturnValue([
       { data: { ...mockHub, plan: 'free', deletion_requested_at: '2026-07-31T12:00:00Z' }, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
+      emptyMembershipsResult,
       emptyMembershipsResult,
       emptyMembershipsResult,
     ]);
@@ -309,6 +327,7 @@ describe('HubDetails', () => {
       { data: { ...mockHub, trial_ends_at: null }, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
       emptyMembershipsResult,
       emptyMembershipsResult,
+      emptyMembershipsResult,
     ]);
 
     renderWithProviders(<HubDetails />);
@@ -321,10 +340,68 @@ describe('HubDetails', () => {
       { data: { ...mockHub, trial_ends_at: '2026-06-01T00:00:00Z' }, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
       emptyMembershipsResult,
       emptyMembershipsResult,
+      emptyMembershipsResult,
     ]);
 
     renderWithProviders(<HubDetails />);
 
     expect(screen.getByRole('button', { name: /update trial end date/i })).toBeInTheDocument();
+  });
+
+  it('shows how members joined and the hub’s pending invitations', () => {
+    const user = { name: 'Ana', confirmed: true, profile_picture_url: '', is_public_email_domain: false, created_at: '2026-11-01T00:00:00Z', last_login_at: null, last_active_at: null };
+    const success = (data: unknown) => ({ data, isPending: false, error: null, status: 'success' }) as UseQueryResult<unknown, unknown>;
+    vi.mocked(useQueries).mockReturnValue([
+      success(mockHub),
+      success([
+        { id: 1, role: 'editor', approved: true, joined_via_invitation: true, created_at: '2026-11-02T00:00:00Z', updated_at: '2026-11-02T00:00:00Z', user: { ...user, id: 1, email: 'ana@example.com' } },
+        { id: 2, role: 'admin', approved: true, joined_via_invitation: false, created_at: '2026-11-02T00:00:00Z', updated_at: '2026-11-02T00:00:00Z', user: { ...user, id: 2, name: 'Bo', email: 'bo@example.com' } },
+      ]),
+      emptyMembershipsResult,
+      success([
+        { id: 5, email: 'new@example.com', role: 'editor', invited_by: { id: 2, name: '', email: 'bo@example.com' }, expires_at: '2026-11-20T00:00:00Z', expired: true, created_at: '2026-11-06T00:00:00Z', user_id: null },
+        { id: 6, email: 'cy@example.com', role: 'admin', invited_by: null, expires_at: '2099-01-01T00:00:00Z', expired: false, created_at: '2026-11-07T00:00:00Z', user_id: 9 },
+      ]),
+    ]);
+
+    renderWithProviders(<HubDetails />);
+
+    expect(screen.getByRole('row', { name: /ana@example\.com.*Invitation/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'ana@example.com' })).toHaveAttribute('href', '/platform-admin/users/1');
+    expect(screen.getByRole('link', { name: 'Ana' })).toHaveAttribute('href', '/platform-admin/users/1');
+    expect(screen.getByRole('heading', { name: 'Pending invitations (2)' })).toBeInTheDocument();
+    const expiredRow = screen.getByRole('row', { name: /new@example\.com Editor bo@example\.com .*Expired:/ });
+    expect(within(expiredRow).getByRole('link', { name: 'bo@example.com' })).toHaveAttribute('href', '/platform-admin/users/2');
+    expect(screen.getByRole('link', { name: 'cy@example.com' })).toHaveAttribute('href', '/platform-admin/users/9');
+    expect(screen.queryByRole('link', { name: 'new@example.com' })).not.toBeInTheDocument();
+  });
+
+  it('hides the pending invitations section when there are none', () => {
+    vi.mocked(useQueries).mockReturnValue([
+      { data: mockHub, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
+      emptyMembershipsResult,
+      emptyMembershipsResult,
+      emptyMembershipsResult,
+    ]);
+
+    renderWithProviders(<HubDetails />);
+
+    expect(screen.queryByRole('heading', { name: /Pending invitations/ })).not.toBeInTheDocument();
+  });
+
+  it('waits for the activity timeline to be opened before fetching it', () => {
+    vi.mocked(useQueries).mockReturnValue([
+      { data: mockHub, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>,
+      emptyMembershipsResult,
+      pendingResult,
+      emptyMembershipsResult,
+    ]);
+    const activityQueryEnabled = () => (vi.mocked(useQueries).mock.lastCall![0] as { queries: { enabled?: boolean }[] }).queries[2].enabled;
+
+    renderWithProviders(<HubDetails />);
+    expect(activityQueryEnabled()).toBe(false);
+
+    fireEvent.click(screen.getByRole('heading', { name: 'Activity timeline' }));
+    expect(activityQueryEnabled()).toBe(true);
   });
 });

@@ -27,7 +27,7 @@ def test_empty_text_validator_passes_on_nonblank_text() -> None:
     assert result.passed is True
 
 
-@patch("app.core.ingestion_validation.Config")
+@patch("app.core.ingestion_validation.load_hub_config")
 def test_max_text_size_validator_fails_when_over_limit(mock_config: MagicMock) -> None:
     mock_config.return_value.max_text_ingestion_size = 3
     result = MaxTextSizeValidator().validate(_context("this text has way more than three tokens in it"))
@@ -35,7 +35,7 @@ def test_max_text_size_validator_fails_when_over_limit(mock_config: MagicMock) -
     assert "doc1" in result.message
 
 
-@patch("app.core.ingestion_validation.Config")
+@patch("app.core.ingestion_validation.load_hub_config")
 def test_max_text_size_validator_passes_when_under_limit(mock_config: MagicMock) -> None:
     mock_config.return_value.max_text_ingestion_size = 1000
     result = MaxTextSizeValidator().validate(_context("a short document"))
@@ -53,7 +53,7 @@ def test_run_validations_passes_when_all_validators_pass() -> None:
     run_validations(_context("perfectly fine document text"))
 
 
-@patch("app.core.ingestion_validation.Config")
+@patch("app.core.ingestion_validation.load_hub_config")
 def test_run_validations_short_circuits_on_first_failing_validator(mock_config: MagicMock) -> None:
     mock_config.return_value.max_text_ingestion_size = 1000
     never_called = MagicMock()

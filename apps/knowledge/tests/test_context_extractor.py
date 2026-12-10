@@ -3,11 +3,8 @@ from unittest.mock import AsyncMock, patch
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
-from app.core.constants import (
-    CONVERSATION_CONTEXT_MAX_INPUT_CHARS,
-    CONVERSATION_CONTEXT_MAX_NOTE_CHARS,
-    CONVERSATION_CONTEXT_MAX_NOTES,
-)
+from app.core.constants import CONVERSATION_CONTEXT_MAX_INPUT_CHARS, CONVERSATION_CONTEXT_MAX_NOTE_CHARS
+from app.core.context_notes import LOCATION, MAX_NOTES_PER_TYPE
 from app.core.llm_config import LLMConfig
 from app.models.chat import AddContextNote, ContextNote, Message, RemoveContextNote, Role
 from app.services.context_extractor import (
@@ -82,7 +79,7 @@ async def test_extract_drops_adds_duplicating_a_note_or_each_other() -> None:
     notes = [ContextNote(id="1", text="Lives in Lagos")]
     # raise the cap so only the duplicate check can drop the adds
     with (
-        patch("app.services.context_extractor.CONVERSATION_CONTEXT_MAX_NOTES", 5),
+        patch.dict("app.services.context_extractor.MAX_NOTES_PER_TYPE", {LOCATION: 5}),
         patch.object(
             ConversationContextExtractor,
             "_extract_with_llm",
@@ -94,8 +91,19 @@ async def test_extract_drops_adds_duplicating_a_note_or_each_other() -> None:
     assert result.updates == [AddContextNote(text="Works in Abuja")]
 
 
+async def test_extract_ignores_notes_of_other_types() -> None:
+    other = ContextNote(id="o1", type="other", text="Is a teacher")
+    extract_with_llm = _llm_output(add=["Lives in Lagos"], remove=["o1"])
+    with patch.object(ConversationContextExtractor, "_extract_with_llm", new=extract_with_llm):
+        result = await _extractor().extract("I live in Lagos", None, [other])
+
+    # not shown to the model, not removable, and not counted against the location limit
+    extract_with_llm.assert_awaited_once_with("I live in Lagos", [], [], None)
+    assert result.updates == [AddContextNote(type=LOCATION, text="Lives in Lagos")]
+
+
 async def test_extract_drops_adds_over_the_cap() -> None:
-    notes = [ContextNote(id=str(i), text=f"Note {i}") for i in range(CONVERSATION_CONTEXT_MAX_NOTES)]
+    notes = [ContextNote(id=str(i), text=f"Note {i}") for i in range(MAX_NOTES_PER_TYPE[LOCATION])]
     with patch.object(ConversationContextExtractor, "_extract_with_llm", new=_llm_output(add=["Lives in Lagos"])):
         result = await _extractor().extract("I live in Lagos", None, notes)
 
@@ -103,7 +111,7 @@ async def test_extract_drops_adds_over_the_cap() -> None:
 
 
 async def test_extract_counts_removes_when_capping_adds() -> None:
-    notes = [ContextNote(id=str(i), text=f"Note {i}") for i in range(CONVERSATION_CONTEXT_MAX_NOTES)]
+    notes = [ContextNote(id=str(i), text=f"Note {i}") for i in range(MAX_NOTES_PER_TYPE[LOCATION])]
     with patch.object(
         ConversationContextExtractor,
         "_extract_with_llm",
@@ -207,7 +215,7 @@ async def test_extract_prompt_asks_for_the_canonical_place_format() -> None:
     prompt = captured["prompt"]
     assert "smallest first and comma-separated" in prompt
     assert '"Lives in Philadelphia, Pennsylvania, United States"' in prompt
-    assert "Add the region and country only when the place is" in prompt
+    assert "Add the region and\n  country only when the place is" in prompt
     assert "remove the existing\n  note and add one combined note" in prompt
     assert "Do not add a location that an existing note already covers" not in prompt
 
@@ -229,7 +237,8 @@ async def test_extract_prompt_defines_location_only_for_every_wording() -> None:
     assert '"I\'m in Nairobi", "im in nairobi"' in prompt
     assert "Casual spelling, contractions, and abbreviations do not change this" in prompt
     assert "repeats a place the existing note already holds" in prompt
-    assert "add and remove stay empty and\n  location_only is true" in prompt
+    assert "add and remove stay empty and location_only is true" in prompt
+    assert '"nairobi, where do i go", "im in nairobi what now"' in prompt
 
 
 async def test_extract_prompt_calls_place_parts_and_postcodes_location_only() -> None:
@@ -245,7 +254,7 @@ async def test_extract_prompt_calls_place_parts_and_postcodes_location_only() ->
 
     prompt = captured["prompt"]
     assert "a postcode, place parts in any combination" in prompt
-    assert "(city and state code, city and postcode, city and county and state)" in prompt
+    assert "(city and region code, city and postcode, city and district and region)" in prompt
     assert "leaves out or parts that repeat each other: the message is still only a location" in prompt
 
 
@@ -264,7 +273,10 @@ async def test_extract_prompt_resolves_a_postcode_to_its_place() -> None:
     assert "Never write a street address, a postcode, a building, or GPS coordinates into the note" in prompt
     assert "A postcode still says where the user is: resolve it to the place" in prompt
     assert "A postcode you cannot place records nothing" in prompt
-    assert "deducing the state or region from the city, code, or" in prompt
+    assert "deducing the region from the city, code, or" in prompt
+    # the US is one example of a region vocabulary, not the assumption
+    assert "a state, province, county, canton,\n  or department, whatever the country uses" in prompt
+    assert '"Lagos" alone is Lagos, Lagos State, Nigeria' in prompt
 
 
 async def test_extract_truncates_message_to_max_input_chars() -> None:

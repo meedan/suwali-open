@@ -64,6 +64,7 @@
 
       h3 {
         font: var(--font-14-semibold);
+        overflow-wrap: break-word;
       }
 
       p {
@@ -182,6 +183,7 @@
   flex-direction: column;
   min-width: var(--width-sidecolumn-full);
   padding: 16px;
+  width: 100%;
 
   .resourcesFooter {
     align-items: start;
@@ -240,7 +242,7 @@
   }
 }
 
-.toneOptions {
+.optionCards {
   display: flex;
   flex-direction: column;
   gap: 12px;

@@ -8,6 +8,8 @@ from app.services.router.classifier import (
     _INTENT_ROUTING_FIELDS,
     LLMClassificationOutput,
     QueryClassifier,
+    election_clauses,
+    election_steps,
     is_degenerate_llm_classification,
 )
 from app.services.router.models import (
@@ -25,7 +27,7 @@ from app.services.router.prompts import LOCATION_ONLY_REPLY, USER_LOCATION_DEPEN
 
 @pytest.fixture
 def classifier() -> QueryClassifier:
-    with patch("app.services.router.classifier.Config"), patch("app.services.router.classifier.LLMConfig"):
+    with patch("app.services.router.classifier.current_settings"):
         return QueryClassifier()
 
 
@@ -837,9 +839,9 @@ class TestLocationOnlyReply:
 
     def test_prompt_names_place_part_reply_shapes(self) -> None:
         # replies to "which state?" mix city, postcode and state code; this verdict must agree with the extractor
-        assert "(city and state code, city and postcode, city and county and state)" in LOCATION_ONLY_REPLY
+        assert "(city and region code, city and postcode, city and district and region)" in LOCATION_ONLY_REPLY
         description = LLMClassificationOutput.model_fields["is_location_only"].description or ""
-        assert "postcode, or any mix of city, county, state and postcode" in description
+        assert "postcode, or any mix of city, district, region and postcode" in description
 
     def test_build_result_carries_location_only(self) -> None:
         output = LLMClassificationOutput(
@@ -869,7 +871,7 @@ class TestHeuristicsDeferTheLocationVerdict:
     async def test_heuristic_question_goes_to_the_llm_while_no_note_exists(
         self, classifier: QueryClassifier, context: QueryContext
     ) -> None:
-        context.location_gate_enabled = True
+        context.hub_tuning.required_context = ["location"]
         context.conversation_context = []
         with (
             patch.object(classifier, "_classify_with_llm", new=AsyncMock(return_value=self._LLM)) as mock_llm,
@@ -881,13 +883,12 @@ class TestHeuristicsDeferTheLocationVerdict:
         assert result.needs_user_location is True
 
     @pytest.mark.parametrize(
-        ("location_gate_enabled", "notes"),
+        ("location_gate", "notes"),
         [
             # a note exists: the gate has nothing left to refuse
             (True, [ContextNote(id="n1", text="Lives in Zagreb")]),
             # the hub has no gate: the notes alone never make the verdict matter
             (False, []),
-            (None, []),
             (False, [ContextNote(id="n1", text="Lives in Zagreb")]),
         ],
     )
@@ -895,10 +896,10 @@ class TestHeuristicsDeferTheLocationVerdict:
         self,
         classifier: QueryClassifier,
         context: QueryContext,
-        location_gate_enabled: bool | None,
+        location_gate: bool,
         notes: list[ContextNote] | None,
     ) -> None:
-        context.location_gate_enabled = location_gate_enabled
+        context.hub_tuning.required_context = ["location"] if location_gate else []
         context.conversation_context = notes
         with (
             patch.object(classifier, "_classify_with_llm", new=AsyncMock()) as mock_llm,
@@ -913,7 +914,7 @@ class TestHeuristicsDeferTheLocationVerdict:
     async def test_heuristic_non_question_stays_cheap_while_no_note_exists(
         self, classifier: QueryClassifier, context: QueryContext
     ) -> None:
-        context.location_gate_enabled = True
+        context.hub_tuning.required_context = ["location"]
         context.conversation_context = []
         with (
             patch.object(classifier, "_classify_with_llm", new=AsyncMock()) as mock_llm,
@@ -929,7 +930,7 @@ class TestHeuristicsDeferTheLocationVerdict:
         self, classifier: QueryClassifier, context: QueryContext, query: str
     ) -> None:
         # heuristic match or default routing alike: the refusal is live, so the flag does not get a say
-        context.location_gate_enabled = True
+        context.hub_tuning.required_context = ["location"]
         context.conversation_context = []
         with (
             patch.object(classifier, "_classify_with_llm", new=AsyncMock(return_value=self._LLM)) as mock_llm,
@@ -943,7 +944,7 @@ class TestHeuristicsDeferTheLocationVerdict:
     async def test_the_classifier_flag_holds_while_the_gate_is_off(
         self, classifier: QueryClassifier, context: QueryContext
     ) -> None:
-        context.location_gate_enabled = False
+        context.hub_tuning.required_context = []
         context.conversation_context = []
         with (
             patch.object(classifier, "_classify_with_llm", new=AsyncMock()) as mock_llm,
@@ -1346,7 +1347,8 @@ class TestMessageScriptThreading:
 
 
 class TestVoteRecommendationClassification:
-    """A request to pick a candidate, party, or side is refused before retrieval."""
+    """A request to pick a candidate, party, or side is refused before retrieval, on hubs with election
+    guardrails on. Other hubs never see the steps and ignore the verdicts."""
 
     def test_build_result_vote_recommendation_intent(self) -> None:
         output = LLMClassificationOutput(
@@ -1356,10 +1358,49 @@ class TestVoteRecommendationClassification:
             confidences=[],
             reasoning="Asks whom to vote for",
         )
-        result = QueryClassifier.build_result_from_llm("Who should I vote for?", output)
+        result = QueryClassifier.build_result_from_llm("Who should I vote for?", output, election_guardrails=True)
         assert result.intent == QueryIntent.VOTE_RECOMMENDATION
         assert result.routes == []
         assert result.used_llm is True
+
+    @pytest.mark.parametrize(
+        "output",
+        [
+            LLMClassificationOutput(is_question=True, is_vote_recommendation=True, sources=[], confidences=[]),
+            LLMClassificationOutput(
+                is_question=True, election_question_kind="vote_outcome", sources=[], confidences=[]
+            ),
+        ],
+    )
+    def test_election_verdicts_are_ignored_without_the_hub_flag(self, output: LLMClassificationOutput) -> None:
+        # the schema still describes the fields, so a model may set them; a generic hub answers from its sources
+        result = QueryClassifier.build_result_from_llm("Who should I vote for?", output)
+        assert result.intent == QueryIntent.QUESTION
+        assert [r.source for r in result.routes] == [KnowledgeSource.INTERNAL_KB]
+
+    def test_election_steps_rendered_only_with_the_hub_flag(self, context: QueryContext) -> None:
+        assert "{election_steps}" in QueryClassifier.LLM_CLASSIFICATION_PROMPT
+        assert "Who should I vote for?" not in QueryClassifier.LLM_CLASSIFICATION_PROMPT
+        context.hub_tuning.election_guardrails = False
+        assert election_steps(context) == ""
+        context.hub_tuning.election_guardrails = True
+        assert "## Step 1.6" in election_steps(context)
+        assert "## Step 1.7" in election_steps(context)
+
+    def test_shared_instructions_act_on_election_verdicts_only_with_the_hub_flag(self, context: QueryContext) -> None:
+        # off, the no-op routing clause and the synthesis rule must not tell the model to empty the sources
+        prompt = QueryClassifier.LLM_CLASSIFICATION_PROMPT
+        assert "{election_noop_clause}" in prompt
+        assert "{election_synthesis_rule}" in prompt
+        assert "is_vote_recommendation is true" not in prompt
+        assert "never a synthesis" not in prompt
+        context.hub_tuning.election_guardrails = False
+        assert all(value == "" for value in election_clauses(context).values())
+        context.hub_tuning.election_guardrails = True
+        clauses = election_clauses(context)
+        assert clauses["election_noop_clause"].startswith(" OR is_vote_recommendation is true")
+        assert clauses["election_decomposition_noop_clause"].startswith(", OR `classification.is_vote_recommendation`")
+        assert "never a synthesis" in clauses["election_synthesis_rule"]
 
     def test_build_result_metaquestion_before_vote_recommendation(self) -> None:
         output = LLMClassificationOutput(
@@ -1370,7 +1411,9 @@ class TestVoteRecommendationClassification:
             confidences=[],
             reasoning="Asks about the system",
         )
-        result = QueryClassifier.build_result_from_llm("How do you decide who to recommend?", output)
+        result = QueryClassifier.build_result_from_llm(
+            "How do you decide who to recommend?", output, election_guardrails=True
+        )
         assert result.intent == QueryIntent.METAQUESTION
 
     def test_neutral_candidate_question_stays_a_question(self) -> None:
@@ -1384,8 +1427,9 @@ class TestVoteRecommendationClassification:
         result = QueryClassifier.build_result_from_llm("What does the Green Party say about housing?", output)
         assert result.intent == QueryIntent.QUESTION
 
-    def test_prompt_carries_the_step_and_its_negative_cases(self) -> None:
-        prompt = QueryClassifier.LLM_CLASSIFICATION_PROMPT
+    def test_prompt_carries_the_step_and_its_negative_cases(self, context: QueryContext) -> None:
+        context.hub_tuning.election_guardrails = True
+        prompt = election_steps(context)
         assert "is_vote_recommendation" in prompt
         assert "Who should I vote for?" in prompt
         # over-refusal is the failure to avoid: neutral questions about the options stay answerable
@@ -1400,13 +1444,16 @@ class TestVoteRecommendationClassification:
             confidences=[],
             reasoning="Asks who won an election",
         )
-        result = QueryClassifier.build_result_from_llm("Who won the 2020 presidential election?", output)
+        result = QueryClassifier.build_result_from_llm(
+            "Who won the 2020 presidential election?", output, election_guardrails=True
+        )
         assert result.intent == QueryIntent.ELECTION_RESULTS
         assert result.routes == []
         assert result.used_llm is True
 
-    def test_prompt_keeps_officeholder_questions_out_of_election_results(self) -> None:
-        prompt = QueryClassifier.LLM_CLASSIFICATION_PROMPT
+    def test_prompt_keeps_officeholder_questions_out_of_election_results(self, context: QueryContext) -> None:
+        context.hub_tuning.election_guardrails = True
+        prompt = election_steps(context)
         assert "election_question_kind" in prompt
         assert "Who won the 2020 presidential election?" in prompt
         # over-refusal is the failure to avoid: who holds an office stays answerable

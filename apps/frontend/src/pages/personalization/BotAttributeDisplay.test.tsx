@@ -39,18 +39,22 @@ describe('BotAttributeDisplay', () => {
 
   it('lists the languages by name, resolved from their codes', () => {
     renderDisplay({ type: 'languages', languages: ['pt', 'es'], defaultLanguage: 'pt' });
+    expect(screen.getByText('Your chatbot responds only in these languages:')).toBeInTheDocument();
     expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Português (default)', 'Español']);
   });
 
-  it('lists every available language, with English as the default, when none are saved', () => {
+  it('says the chatbot responds in most languages, rather than listing them, when none are saved', () => {
     renderDisplay({ type: 'languages', languages: [] });
-    expect(screen.getByText('Your chatbot will respond in all available languages.')).toBeInTheDocument();
-    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['English (default)', 'Português', 'Español']);
+    expect(screen.getByText('Your chatbot responds in most languages.')).toBeInTheDocument();
+    expect(screen.getByText(/It starts conversations in/)).toHaveTextContent('It starts conversations in English.');
+    expect(screen.getByText('Its answers are most reliable in English, Portuguese, and Spanish.')).toBeInTheDocument();
+    expect(screen.getByText(/In less common languages and dialects/)).toBeInTheDocument();
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument();
   });
 
-  it('marks the saved default among all the available languages', () => {
+  it('names the saved default when the chatbot responds in most languages', () => {
     renderDisplay({ type: 'languages', languages: [], defaultLanguage: 'es' });
-    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['English', 'Português', 'Español (default)']);
+    expect(screen.getByText(/It starts conversations in/)).toHaveTextContent('It starts conversations in Spanish.');
   });
 
   it('marks the default language in the list', () => {

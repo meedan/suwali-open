@@ -6,8 +6,6 @@ import type { Notebook } from "@customTypes/notebook";
 import type { PriorityTier } from "@customTypes/priority-tier";
 import type { User } from "@customTypes/user";
 
-import { getUserFallback } from "@helpers/user";
-
 import Avatar from "@ui-components/layout/Avatar";
 import { PanelLoading } from "@ui-components/layout/LoadingIndicator";
 
@@ -36,7 +34,7 @@ type NotebookSummaryPreviewModalProps = {
 
 const Person = ({ person }: { person: Pick<User, 'name' | 'email' | 'profile_picture_url'> }) => (
   <div className={styles.person}>
-    <Avatar editor picture={person.profile_picture_url} fallback={getUserFallback(person.name, person.email)} />
+    <Avatar stroke picture={person.profile_picture_url} name={person.name} email={person.email} />
     <strong>{person.name || person.email}</strong>
   </div>
 );

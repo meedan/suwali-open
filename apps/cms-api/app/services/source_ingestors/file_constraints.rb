@@ -13,6 +13,6 @@ module SourceIngestors
 
     ALLOWED_EXTENSIONS = (SUPPORTED_MIME_TYPES.values + EXTENSION_ALIASES.keys).freeze
 
-    MAX_SIZE_BYTES = 5 * 1024 * 1024 # 5 MB
+    MAX_SIZE_BYTES = 10 * 1024 * 1024 # 10 MB
   end
 end

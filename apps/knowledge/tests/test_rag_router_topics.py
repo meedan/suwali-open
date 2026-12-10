@@ -10,14 +10,14 @@ from app.services.router.rag_router import RAGRouter, _PreflightResult, _Rewrite
 @pytest.fixture
 def router() -> RAGRouter:
     with (
-        patch("app.services.router.rag_router.Config") as mock_config,
-        patch("app.services.router.rag_router.LLMConfig"),
+        patch("app.services.router.rag_router.load_settings") as mock_settings,
     ):
-        mock_config.return_value.topic_extraction_enabled = True
-        mock_config.return_value.topic_extraction_max_count = 5
-        mock_config.return_value.router_unified_classifier_decomposer = False
-        mock_config.return_value.router_enable_internal_kb = False
-        mock_config.return_value.router_enable_yago = False
+        hub = mock_settings.return_value.hub
+        hub.topic_extraction_enabled = True
+        hub.topic_extraction_max_count = 5
+        hub.router_unified_classifier_decomposer = False
+        hub.router_enable_internal_kb = False
+        hub.router_enable_yago = False
         return RAGRouter(hub_id=1)
 
 
@@ -35,7 +35,7 @@ def _rewrite_result(rewritten_question: str | None = None) -> _RewriteResult:
 
 @pytest.mark.asyncio
 async def test_extract_topics_returns_empty_when_disabled(router: RAGRouter) -> None:
-    router.config.topic_extraction_enabled = False
+    router.settings.hub.topic_extraction_enabled = False
 
     with patch("app.services.router.rag_router.TopicExtractor") as mock_extractor_cls:
         result = await router._extract_topics("What happened in the election?", [])
@@ -315,7 +315,7 @@ async def test_extract_subquery_topics_calls_extract_once_per_query(router: RAGR
 
 @pytest.mark.asyncio
 async def test_extract_subquery_topics_returns_empty_when_disabled(router: RAGRouter) -> None:
-    router.config.topic_extraction_enabled = False
+    router.settings.hub.topic_extraction_enabled = False
     sub_queries = [SubQuery(query="Who is the CEO of Meedan?", reasoning="ceo")]
 
     with patch.object(router, "_extract_topics", new=AsyncMock(return_value=["Meedan"])) as mock_extract:

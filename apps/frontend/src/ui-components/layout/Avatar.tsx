@@ -1,46 +1,62 @@
 import clsx from 'clsx';
-import { Avatar as RadixAvatar } from "radix-ui";
+import { Avatar as RadixAvatar } from 'radix-ui';
 
-import styles from './Avatar.module.css'
+import { getUserFallback } from '@helpers/user';
 
-interface AvatarProps {
-  editor?: boolean;
-  iconLayout?: boolean;
+import styles from './Avatar.module.css';
+import Icon from './Icon';
+
+type AvatarProps = {
+  /** People are circles; hubs are rounded squares */
+  kind?: 'person' | 'hub';
+  size?: 'xsmall' | 'small' | 'medium' | 'large' | 'xlarge';
+  /** Outlines the avatar, for surfaces the same color as its background */
+  stroke?: boolean;
   picture?: string | null;
   name?: string;
-  fallback?: string;
+  /** A person's initial falls back to their email address when they have no name */
+  email?: string;
   className?: string;
-}
-
-const Avatar: React.FC<AvatarProps> = ({
-  className,
-  editor,
-  iconLayout = false,
-  name,
-  fallback,
-  picture,
-}) => {
-  return (
-    <RadixAvatar.Root
-      className={clsx(
-        [styles.avatar],
-        [className],
-        {
-          [styles.editor]: editor,
-          [styles.iconLayout]: iconLayout,
-        },
-      )}
-      title={name}
-    >
-      <RadixAvatar.Image
-        src={picture ?? undefined}
-        alt={name}
-      />
-      <RadixAvatar.Fallback className={styles.avatarFallback}>
-        {fallback}
-      </RadixAvatar.Fallback>
-    </RadixAvatar.Root>
-  );
 };
+
+const fallbackFor = (kind: AvatarProps['kind'], name?: string, email?: string) => {
+  if (kind === 'hub') return [...(name?.trim() ?? '')][0]?.toUpperCase();
+  return getUserFallback(name, email)?.toUpperCase();
+};
+
+const Avatar = ({
+  kind = 'person',
+  size = 'small',
+  stroke = false,
+  picture,
+  name,
+  email,
+  className,
+}: AvatarProps) => (
+  <RadixAvatar.Root
+    className={clsx(
+      styles.avatar,
+      {
+        [styles.person]: kind === 'person',
+        [styles.hub]: kind === 'hub',
+        [styles.xsmall]: size === 'xsmall',
+        [styles.small]: size === 'small',
+        [styles.medium]: size === 'medium',
+        [styles.large]: size === 'large',
+        [styles.xlarge]: size === 'xlarge',
+        [styles.stroke]: stroke,
+      },
+      className,
+    )}
+    title={name}
+  >
+    <RadixAvatar.Image src={picture ?? undefined} alt={name} />
+    <RadixAvatar.Fallback className={styles.fallback}>
+      {fallbackFor(kind, name, email) || (
+        <Icon id={kind === 'hub' ? 'organization' : 'user'} className={styles.placeholder} aria-hidden />
+      )}
+    </RadixAvatar.Fallback>
+  </RadixAvatar.Root>
+);
 
 export default Avatar;

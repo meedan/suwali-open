@@ -10,15 +10,6 @@
     gap: 16px;
   }
 
-  .profilePhoto {
-    border: solid 2px var(--border-color-panel);
-    border-radius: var(--border-radius-circle);
-    flex: 0 0 88px;
-    font: var(--font-12-regular);
-    height: 88px;
-    width: 88px;
-  }
-
   .updatePhotoContentDetails {
     align-items: start;
     display: flex;
@@ -50,6 +41,11 @@
           opacity: 1;
         }
       }
+    }
+
+    /* Matches the corners of a hub avatar */
+    &.organization button {
+      border-radius: var(--border-radius-20);
     }
   }
 }

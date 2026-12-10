@@ -296,7 +296,7 @@ RSpec.describe CapabilitiesEvaluator do
         it "allows admin-only actions" do
           evaluator = CapabilitiesEvaluator.new(hub_membership: admin_membership)
 
-          %w[MANAGE_ADMINS REMOVE_EDITOR UPDATE_SOURCE REMOVE_SOURCE UPDATE_HUB CREATE_SOURCE MANAGE_MESSAGING_INTEGRATION APPROVE_MEMBERSHIP CREATE_TOPIC].each do |action|
+          %w[MANAGE_ADMINS REMOVE_EDITOR UPDATE_SOURCE REMOVE_SOURCE UPDATE_HUB CREATE_SOURCE MANAGE_MESSAGING_INTEGRATION APPROVE_MEMBERSHIP INVITE_MEMBERS CREATE_TOPIC].each do |action|
             result = evaluator.evaluate(action)
             expect(result[:allowed]).to be(true), "Expected #{action} to be allowed for admin"
           end
@@ -313,7 +313,7 @@ RSpec.describe CapabilitiesEvaluator do
         it "denies admin-only actions with insufficient_permissions" do
           evaluator = CapabilitiesEvaluator.new(hub_membership: editor_membership)
 
-          %w[MANAGE_ADMINS REMOVE_EDITOR UPDATE_SOURCE REMOVE_SOURCE APPROVE_MEMBERSHIP CREATE_TOPIC].each do |action|
+          %w[MANAGE_ADMINS REMOVE_EDITOR UPDATE_SOURCE REMOVE_SOURCE APPROVE_MEMBERSHIP INVITE_MEMBERS CREATE_TOPIC].each do |action|
             result = evaluator.evaluate(action)
             expect(result[:allowed]).to be false
             expect(result[:reasons]).to include("insufficient_permissions")

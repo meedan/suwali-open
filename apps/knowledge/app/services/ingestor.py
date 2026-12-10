@@ -19,8 +19,8 @@ from pdfminer.pdfdocument import PDFEncryptionError
 from pydantic import BaseModel, Field
 
 from app.core.circuit import LLMCircuitBreaker
-from app.core.config import Config
 from app.core.constants import DEFAULT_PRIORITY_TIER, DOCUMENT_SUMMARY_LABEL
+from app.core.context import hub_id_context
 from app.core.errors import IngestionError
 from app.core.ingestion_validation import (
     IngestionValidationContext,
@@ -28,9 +28,15 @@ from app.core.ingestion_validation import (
     ValidationCode,
     run_validations,
 )
-from app.core.llm_config import LLMConfig, create_chat_model, resolve_provider, resolved_openai_reasoning_effort
+from app.core.llm_config import (
+    create_chat_model,
+    is_openai_reasoning_model,
+    resolve_provider,
+    resolved_openai_reasoning_effort,
+)
 from app.core.llm_retry import invoke_with_output_retry
 from app.core.output_parsing import strict_format_instructions
+from app.core.settings import load_settings
 from app.services.constants import FACT_CHECK_DOMAINS
 from app.services.document import Document
 from app.services.embedder_factory import EmbedderFactory
@@ -86,7 +92,7 @@ class Ingestor:
         document_type: str = "",
         summary: str = "",
     ):
-        self.llm_config = LLMConfig()
+        self.settings = load_settings(hub_id)
         self.hub_id = hub_id
         self.document_id = document_id
         self.file_url = file_url
@@ -108,6 +114,11 @@ class Ingestor:
         self.entity_glossary: list[GlossaryEntry] = []
 
     async def run(self) -> None:
+        # components without an LLMConfig of their own (language detection) load this hub's
+        with hub_id_context(self.hub_id):
+            await self._run()
+
+    async def _run(self) -> None:
         try:
             self.job_id = f"{self.hub_id}-{self.document_id}-{int(time.time())}"
             self._init_driver()
@@ -230,23 +241,19 @@ class Ingestor:
 
     async def _extract_topics(self) -> None:
         """Extract broad topics for subscriptions. Best-effort: never fails ingestion."""
-        config = Config()
-        if not config.topic_extraction_enabled:
+        if not self.settings.hub.topic_extraction_enabled:
             return
         try:
-            self.topics = await TopicExtractor(config=config, llm_config=self.llm_config).extract(
-                self.text, self.existing_topics
-            )
+            self.topics = await TopicExtractor(settings=self.settings).extract(self.text, self.existing_topics)
         except Exception as e:
             logger.opt(exception=sys.exc_info()).error(f"Topic extraction step failed, continuing without topics: {e}")
             self.topics = []
 
     def _extract_entity_glossary(self) -> None:
         """Document-level canonical entity pass. Best-effort: never fails ingestion."""
-        config = Config()
-        if not config.entity_glossary_enabled:
+        if not self.settings.hub.entity_glossary_enabled:
             return
-        self.entity_glossary = EntityGlossaryExtractor(config=config, llm_config=self.llm_config).extract(
+        self.entity_glossary = EntityGlossaryExtractor(settings=self.settings).extract(
             self.text, self._schema_guidance_for_source_type()
         )
 
@@ -306,9 +313,9 @@ You are a source type classifier. Classify the type of source based on the provi
             output_format = strict_format_instructions(parser)
 
             model = create_chat_model(
-                self.llm_config.llm_ingestor_classify,
-                self.llm_config,
-                timeout_seconds=self.llm_config.llm_ingestion_timeout_seconds,
+                self.settings.llm.llm_ingestor_classify,
+                self.settings.llm,
+                timeout_seconds=self.settings.llm.llm_ingestion_timeout_seconds,
             )
 
             url_for_classification = self.original_url or self.file_url or "Not provided"
@@ -382,22 +389,22 @@ You are a source type classifier. Classify the type of source based on the provi
             if self.driver is None:
                 raise RuntimeError("Failed to initialize Neo4j driver")
 
-        extract_cfg = self.llm_config.llm_ingestor_extract
-        provider = resolve_provider(extract_cfg)
+        extract_cfg = self.settings.llm.llm_ingestor_extract
+        provider = resolve_provider(extract_cfg, self.settings.llm)
         llm: LLMInterface
 
         if provider == "OPENAI":
-            model_params: dict[str, Any] = {
-                "response_format": {"type": "json_object"},
-                "temperature": extract_cfg.temperature if extract_cfg.temperature is not None else 0,
-            }
-            reasoning_effort = resolved_openai_reasoning_effort(extract_cfg, self.llm_config)
-            if reasoning_effort is not None:
-                model_params["reasoning_effort"] = reasoning_effort
+            model_name = extract_cfg.model or self.settings.llm.openai_model
+            model_params: dict[str, Any] = {"response_format": {"type": "json_object"}}
+            if is_openai_reasoning_model(model_name):
+                # reasoning models reject any temperature but the default
+                model_params["reasoning_effort"] = resolved_openai_reasoning_effort(extract_cfg, self.settings.llm)
+            else:
+                model_params["temperature"] = extract_cfg.temperature if extract_cfg.temperature is not None else 0
             llm = OpenAILLMWithTiming(
-                model_name=extract_cfg.model or self.llm_config.openai_model,
+                model_name=model_name,
                 model_params=model_params,
-                timeout=self.llm_config.llm_ingestion_timeout_seconds,
+                timeout=self.settings.llm.llm_ingestion_timeout_seconds,
             )
         else:
             # Bedrock models don't support an API-level response_format constraint like OpenAI's
@@ -405,19 +412,21 @@ You are a source type classifier. Classify the type of source based on the provi
             llm = LangChainLLMAdapter(
                 create_chat_model(
                     extract_cfg,
-                    self.llm_config,
-                    timeout_seconds=self.llm_config.llm_ingestion_timeout_seconds,
+                    self.settings.llm,
+                    timeout_seconds=self.settings.llm.llm_ingestion_timeout_seconds,
                 )
             )
 
         prompt_template = self._build_extraction_prompt()
 
         embedder = EmbedderFactory.get_embedder(purpose="index")
-        text_splitter = TextSplitterFactory.get_text_splitter(text_is_markdown=self.text_is_markdown)
+        text_splitter = TextSplitterFactory.get_text_splitter(self.settings, text_is_markdown=self.text_is_markdown)
         if self.summary_block:
             # the summary is written as Markdown, whatever the format of the document's text
             text_splitter = PrefixedTextSplitter(
-                self.summary_block, TextSplitterFactory.get_text_splitter(text_is_markdown=True), text_splitter
+                self.summary_block,
+                TextSplitterFactory.get_text_splitter(self.settings, text_is_markdown=True),
+                text_splitter,
             )
         lexical_graph_config = LexicalGraphConfig()
         lexical_graph_config.chunk_node_label = f"Chunk_{self.hub_id}"

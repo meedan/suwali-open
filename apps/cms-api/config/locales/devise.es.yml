@@ -23,15 +23,15 @@ es:
     mailer:
       confirmation_instructions:
         subject: "Instrucciones de confirmación"
-        greeting: "¡Bienvenido %{email}!"
+        greeting: "Te damos la bienvenida, %{email}:"
         instruction: "Puedes confirmar tu cuenta de correo electrónico a través del enlace siguiente:"
         action: "Confirmar mi cuenta"
       reset_password_instructions:
         subject: "Instrucciones para restablecer la contraseña"
-        greeting: "¡Hola %{email}!"
+        greeting: "Hola, %{email}:"
         instruction: "Alguien ha solicitado un enlace para cambiar tu contraseña. Puedes hacerlo a través del enlace a continuación."
         action: "Cambiar mi contraseña"
-        ignore_note: "Si no solicitaste esto, por favor ignora este correo electrónico."
+        ignore_note: "Si no lo has solicitado, ignora este correo electrónico."
         unchanged_note: "Tu contraseña no cambiará hasta que accedas al enlace anterior y crees una nueva."
       unlock_instructions:
         subject: "Instrucciones de desbloqueo"
@@ -44,17 +44,17 @@ es:
       password_change:
         subject: "Contraseña cambiada"
     omniauth_callbacks:
-      failure: "No se pudo autenticar desde %{kind} porque \"%{reason}\"."
+      failure: "No se ha podido autenticarte a través de %{kind} porque «%{reason}»."
       success: "Autenticado con éxito desde la cuenta %{kind}."
     passwords:
-      no_token: "No puede acceder a esta página sin proceder de un correo electrónico de restablecimiento de contraseña. Si viene de un correo electrónico de restablecimiento de contraseña, por favor asegúrese de utilizar la URL completa proporcionada."
+      no_token: "No puedes acceder a esta página sin hacerlo desde un correo electrónico de restablecimiento de contraseña. Si has accedido desde uno de estos correos, asegúrate de haber utilizado la URL completa proporcionada."
       send_instructions: "Recibirás un correo electrónico con instrucciones sobre cómo restablecer tu contraseña en unos minutos."
       send_paranoid_instructions: "Si tu dirección de correo electrónico existe en nuestra base de datos, recibirás un enlace de recuperación de contraseña en tu dirección de correo electrónico en unos minutos."
       updated: "Tu contraseña ha sido cambiada con éxito. Ahora estás conectado."
       updated_not_active: "Su contraseña se ha cambiado correctamente."
     registrations:
-      destroyed: "¡Por! Tu cuenta ha sido cancelada con éxito. Esperamos verte de nuevo pronto."
-      signed_up: "¡Bienvenido! Te has registrado correctamente."
+      destroyed: "Tu cuenta se ha cancelado correctamente. Esperamos volver a verte pronto."
+      signed_up: "Te damos la bienvenida. Te has registrado correctamente."
       signed_up_but_inactive: "Te has registrado correctamente. Sin embargo, no pudimos iniciar sesión porque tu cuenta aún no está activada."
       signed_up_but_locked: "Te has registrado correctamente. Sin embargo, no pudimos iniciar sesión porque tu cuenta está bloqueada."
       signed_up_but_unconfirmed: "Se ha enviado un mensaje con un enlace de confirmación a su dirección de correo electrónico. Por favor, siga el enlace para activar su cuenta."

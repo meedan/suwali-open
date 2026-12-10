@@ -3,8 +3,8 @@ require "rails_helper"
 RSpec.describe "ExternalResources API", type: :request do
   let!(:user) { create(:user) }
   let(:headers) { auth_headers_for(user) }
-  let!(:hub) { create(:hub, users: [user], invite_code: "EXTRES") }
-  let!(:other_hub) { create(:hub, invite_code: "OTHER2") }
+  let!(:hub) { create(:hub, users: [user]) }
+  let!(:other_hub) { create(:hub) }
 
   let(:valid_attributes) do
     {

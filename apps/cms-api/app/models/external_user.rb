@@ -14,7 +14,8 @@ class ExternalUser < ApplicationRecord
   validates :platform, presence: true, inclusion: {in: %w[telegram whatsapp sms signal]}
   validates :external_id, uniqueness: {scope: [:hub_id, :platform]}
 
-  scope :active, -> { where("last_message_at >= ?", 30.days.ago) }
+  scope :active, -> { messaged_since(30.days.ago) }
+  scope :messaged_since, ->(time) { where("last_message_at >= ?", time) }
   scope :with_last_conversation_id, -> {
     select(<<~SQL.squish)
       external_users.*,

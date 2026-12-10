@@ -91,6 +91,11 @@
     z-index: var(--z-index-1);
   }
 
+  /* Under a title, what is in the card belongs to that choice, so it goes on its own row below */
+  &:not(.noTitle) .choiceCardContent {
+    flex-basis: 100%;
+  }
+
   &.sizeLarge {
    padding: 16px;
 

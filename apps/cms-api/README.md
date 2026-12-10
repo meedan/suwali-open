@@ -125,10 +125,10 @@ $ curl -H 'Content-Type: application/json' -H 'Authorization: Bearer <returned a
 
 #### Create a new hub
 ```bash
-# Open Rails Console, create a hub/organization and print the invite code
+# Open Rails Console, create a hub/organization and add yourself to it; the first member becomes its admin
 $ docker compose -f docker-compose-development.yml exec cms-api bundle exec rails c
 irb> hub = Hub.create!(name: "Hub Name", organization: Organization.create!(name: "Organization Name"))
-irb> puts hub.invite_code
+irb> HubMembership.create!(hub: hub, user: User.find_by!(email: "user@example.org"), approved: true)
 ```
 
 #### Super admins

@@ -6,6 +6,7 @@ from app.core.constants import (
     MARKDOWN_OUTPUT_INSTRUCTION,
     SOURCE_DOCUMENT_TAG,
     SOURCE_PRIORITIZED_ATTRIBUTE,
+    SUMMARY_LENGTH_RULES,
 )
 from app.services.summarizer import (
     SUMMARY_INPUT_CLOSE,
@@ -56,11 +57,48 @@ class TestSummarizer:
         assert "characters" not in system_msg
 
     @patch("app.services.summarizer.Config")
-    def test_prompt_includes_length_budget_when_target_set(self, mock_config: MagicMock) -> None:
-        summarizer = Summarizer(["some text"], target_max_chars=1024)
+    def test_prompt_includes_length_rule_when_set(self, mock_config: MagicMock) -> None:
+        summarizer = Summarizer(["some text"], answer_length="short")
         system_msg = summarizer._create_prompt().format_messages(text="dummy")[0].content
 
-        assert "under 1024 characters" in system_msg
+        assert SUMMARY_LENGTH_RULES["short"] in system_msg
+
+    @patch("app.services.summarizer.Config")
+    def test_long_summary_keeps_the_comprehensive_task(self, mock_config: MagicMock) -> None:
+        system_msg = (
+            Summarizer(["some text"], answer_length="long", topical=True)
+            ._create_prompt()
+            .format_messages(text="dummy")[0]
+            .content
+        )
+
+        assert SUMMARY_LENGTH_RULES["long"] in system_msg
+        assert "comprehensive yet concise summary that captures:\n- The main themes" in system_msg
+        assert "Cover the topic comprehensively" in system_msg
+
+    @patch("app.services.summarizer.Config")
+    def test_short_summary_drops_the_comprehensive_task_and_breadth(self, mock_config: MagicMock) -> None:
+        system_msg = (
+            Summarizer(["some text"], answer_length="short", topical=True)
+            ._create_prompt()
+            .format_messages(text="dummy")[0]
+            .content
+        )
+
+        assert "most important points only" in system_msg
+        assert "comprehensive" not in system_msg
+        assert "in order of importance, not only the most recent events" in system_msg
+        assert "You MUST NOT add facts, dates, or claims from your own knowledge" in system_msg
+
+    @patch("app.services.summarizer.Config")
+    def test_closing_line_asks_for_the_cited_sources_tag_when_sources_requested(self, mock_config: MagicMock) -> None:
+        with_sources = Summarizer(["text"], request_sources=True)._create_prompt().format_messages(text="dummy")[1]
+        without = Summarizer(["text"])._create_prompt().format_messages(text="dummy")[1]
+
+        assert str(with_sources.content).endswith(
+            f"with summary prose only, followed by the {CITED_SOURCES_OPEN} line."
+        )
+        assert CITED_SOURCES_OPEN not in str(without.content)
 
     @patch("app.services.summarizer.Config")
     def test_default_prompt_uses_recency_priority_instruction(self, mock_config: MagicMock) -> None:

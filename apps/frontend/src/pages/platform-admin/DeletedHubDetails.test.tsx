@@ -44,6 +44,7 @@ const mockData = {
   plan_at_deletion: 'free',
   created_at: '2026-01-01T00:00:00Z',
   deleted_at: '2026-03-01T12:30:00Z',
+  milestones: { source_added_at: null, second_editor_joined_at: null, messaging_connected_at: null, converted_to_paid_at: null },
   activity: [],
 };
 
@@ -54,7 +55,7 @@ describe('DeletedHubDetails', () => {
     renderWithProviders(<DeletedHubDetails />);
 
     expect(screen.getByText('Loading…')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Admin dashboard' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Churned hubs' })).not.toBeInTheDocument();
     expect(screen.queryByText('Overview')).not.toBeInTheDocument();
   });
 
@@ -67,13 +68,12 @@ describe('DeletedHubDetails', () => {
     expect(screen.getByText('Deleted')).toBeInTheDocument();
   });
 
-  it('renders the back link pointing to /platform-admin', () => {
+  it('links up to the churned hubs page', () => {
     vi.mocked(useQuery).mockReturnValue({ data: mockData, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>);
 
     renderWithProviders(<DeletedHubDetails />);
 
-    const backLink = screen.getByRole('link', { name: /admin dashboard/i });
-    expect(backLink).toHaveAttribute('href', '/platform-admin');
+    expect(screen.getByRole('link', { name: 'Churned hubs' })).toHaveAttribute('href', '/platform-admin/churned-hubs');
   });
 
   it('renders the overview summary fields', () => {
@@ -85,11 +85,12 @@ describe('DeletedHubDetails', () => {
     expect(screen.getByText('free')).toBeInTheDocument();
   });
 
-  it('renders the milestone progress and activity timeline from the same activity data', () => {
+  it('renders the milestone progress and the activity timeline', () => {
     vi.mocked(useQuery).mockReturnValue({
       data: {
         ...mockData,
-        activity: [{ type: 'hub_created', at: '2026-01-01T00:00:00Z', actor_email: null, detail: null }],
+        milestones: { ...mockData.milestones, source_added_at: '2026-01-04T00:00:00Z' },
+        activity: [{ type: 'hub_created', at: '2026-01-01T00:00:00Z', actor_id: null, actor_email: null, detail: null }],
       },
       isPending: false,
       error: null,
@@ -101,6 +102,7 @@ describe('DeletedHubDetails', () => {
     // "Hub created" appears twice: once in the milestone strip, once in the activity timeline row.
     expect(screen.getAllByText('Hub created').length).toBe(2);
     expect(screen.getByText('Activity timeline')).toBeInTheDocument();
+    expect(screen.getByText('3 days after creation')).toBeInTheDocument();
   });
 
   it('shows an empty state in the activity timeline when there is no recorded activity', () => {

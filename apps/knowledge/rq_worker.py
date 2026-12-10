@@ -286,7 +286,7 @@ def main() -> None:
     shutdown_handler = GracefulShutdownHandler()
     shutdown_handler.register_signal_handlers()
 
-    # Preload embedder(s): Cohere-on-Bedrock uses separate index vs query semantics
+    # Preload embedder(s): Cohere-on-Bedrock uses separate index vs query semantics.
     EmbedderFactory.get_embedder(purpose="index")
     EmbedderFactory.get_embedder(purpose="query")
 

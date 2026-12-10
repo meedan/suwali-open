@@ -22,7 +22,7 @@ def test_instructions_keep_abbreviations_unexpanded() -> None:
     assert "Do NOT expand it or guess what it stands for" in HydeGenerator.INSTRUCTIONS
 
 
-@patch("app.services.hyde_generator.LLMConfig")
+@patch("app.services.hyde_generator.current_llm_config")
 @patch("app.services.hyde_generator.create_chat_model")
 @patch("app.services.hyde_generator.PydanticOutputParser")
 @patch("app.services.hyde_generator.PromptTemplate.from_template")
@@ -65,7 +65,7 @@ def test_generate_returns_hypothetical_document(
     assert result == expected_output.hypothetical_document
 
 
-@patch("app.services.hyde_generator.LLMConfig")
+@patch("app.services.hyde_generator.current_llm_config")
 @patch("app.services.hyde_generator.create_chat_model")
 @patch("app.services.hyde_generator.PydanticOutputParser")
 @patch("app.services.hyde_generator.PromptTemplate.from_template")
@@ -93,7 +93,7 @@ def test_generate_with_language_includes_instruction(
     assert result == expected_output.hypothetical_document
 
 
-@patch("app.services.hyde_generator.LLMConfig")
+@patch("app.services.hyde_generator.current_llm_config")
 @patch("app.services.hyde_generator.create_chat_model")
 @patch("app.services.hyde_generator.PydanticOutputParser")
 @patch("app.services.hyde_generator.PromptTemplate.from_template")
@@ -121,7 +121,7 @@ def test_generate_with_english_language_no_instruction(
     assert result == expected_output.hypothetical_document
 
 
-@patch("app.services.hyde_generator.LLMConfig")
+@patch("app.services.hyde_generator.current_llm_config")
 @patch("app.services.hyde_generator.create_chat_model")
 @patch("app.services.hyde_generator.PydanticOutputParser")
 @patch("app.services.hyde_generator.PromptTemplate.from_template")
@@ -148,7 +148,7 @@ def test_generate_passes_today_date(
     assert call_args["today"] == date.today().isoformat()
 
 
-@patch("app.services.hyde_generator.LLMConfig")
+@patch("app.services.hyde_generator.current_llm_config")
 @patch("app.services.hyde_generator.create_chat_model")
 @patch("app.services.hyde_generator.PydanticOutputParser")
 @patch("app.services.hyde_generator.PromptTemplate.from_template")

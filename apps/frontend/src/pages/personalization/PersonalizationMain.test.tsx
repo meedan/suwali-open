@@ -9,7 +9,9 @@ import type { ExternalResource } from '@customTypes/external-resource';
 
 import { fetchAbout } from '@services/AboutService';
 import { fetchExternalResources } from '@services/ExternalResourcesService';
-import { fetchHub } from '@services/HubService';
+import { fetchHub, fetchTuningSuggestions } from '@services/HubService';
+
+import { buildTuningSuggestions } from '@root/test/fixtures/tuningSuggestions';
 
 import PersonalizationMain from './PersonalizationMain';
 
@@ -21,7 +23,7 @@ vi.mock('@root/SessionContext', () => ({
 }));
 
 vi.mock('@services/AboutService', () => ({ fetchAbout: vi.fn() }));
-vi.mock('@services/HubService', () => ({ fetchHub: vi.fn() }));
+vi.mock('@services/HubService', () => ({ fetchHub: vi.fn(), fetchTuningSuggestions: vi.fn() }));
 vi.mock('@services/ExternalResourcesService', () => ({ fetchExternalResources: vi.fn() }));
 
 vi.mock('@hooks/useCapabilities', () => ({
@@ -54,6 +56,7 @@ const FormStub = ({ name, attributeType, hasSavedValue, resource, onSuccess, onE
 vi.mock('./BotAttributeForm', () => ({ default: (props: FormStubProps) => <FormStub name="attribute" {...props} /> }));
 vi.mock('./AvailableLanguagesForm', () => ({ default: (props: FormStubProps) => <FormStub name="languages" {...props} /> }));
 vi.mock('./ExternalResourceForm', () => ({ default: (props: FormStubProps) => <FormStub name="resource" {...props} /> }));
+vi.mock('./AnswerLengthSetting', () => ({ default: (props: FormStubProps) => <FormStub name="answerLength" {...props} /> }));
 
 const configuredAttributes = {
   name: 'Evidence Bot',
@@ -67,9 +70,10 @@ const resource: ExternalResource = { id: 5, title: 'Help line', scenarios: ['spe
 
 const Path = () => <span data-testid="path">{useLocation().pathname}</span>;
 
-const renderAt = async (path: string, botAttributes?: Record<string, unknown>, resources: ExternalResource[] = []) => {
-  vi.mocked(fetchHub).mockResolvedValue({ id: 1, allowed_features: {}, bot_attributes: botAttributes } as Awaited<ReturnType<typeof fetchHub>>);
+const renderAt = async (path: string, botAttributes?: Record<string, unknown>, resources: ExternalResource[] = [], allowedFeatures: Record<string, boolean> = {}) => {
+  vi.mocked(fetchHub).mockResolvedValue({ id: 1, allowed_features: allowedFeatures, bot_attributes: botAttributes } as Awaited<ReturnType<typeof fetchHub>>);
   vi.mocked(fetchExternalResources).mockResolvedValue(resources);
+  vi.mocked(fetchTuningSuggestions).mockResolvedValue(buildTuningSuggestions());
   vi.mocked(fetchAbout).mockResolvedValue({ languages: [{ code: 'en', name: 'English' }, { code: 'es', name: 'Spanish' }] } as Awaited<ReturnType<typeof fetchAbout>>);
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -205,17 +209,17 @@ describe('PersonalizationMain', () => {
     it('shows progress under the overview in the sidebar', async () => {
       await renderAt('/hub/1/personalization', { name: 'Evidence Bot', tone: 'journalist' }, [resource]);
 
-      expect(sidebar().getByText('4 of 5 set up')).toBeInTheDocument();
+      expect(sidebar().getByText('5 of 6 set up')).toBeInTheDocument();
     });
 
     it('shows progress on the overview, counting resources once there is one', async () => {
       await renderAt('/hub/1/personalization', { name: 'Evidence Bot', tone: 'journalist' }, [resource]);
-      expect(main().getByRole('heading', { name: '4 of 5 personalizations set up' })).toBeInTheDocument();
+      expect(main().getByRole('heading', { name: '5 of 6 personalizations set up' })).toBeInTheDocument();
     });
 
     it('does not count resources until there is one', async () => {
       await renderAt('/hub/1/personalization', { name: 'Evidence Bot', tone: 'journalist' });
-      expect(main().getByRole('heading', { name: '3 of 5 personalizations set up' })).toBeInTheDocument();
+      expect(main().getByRole('heading', { name: '4 of 6 personalizations set up' })).toBeInTheDocument();
     });
 
     it('lists every setting on the overview, each leading to its section', async () => {
@@ -232,7 +236,7 @@ describe('PersonalizationMain', () => {
     it('counts every setting once all are set', async () => {
       await renderAt('/hub/1/personalization', configuredAttributes, [resource]);
 
-      expect(main().getByRole('heading', { name: '5 of 5 personalizations set up' })).toBeInTheDocument();
+      expect(main().getByRole('heading', { name: '6 of 6 personalizations set up' })).toBeInTheDocument();
     });
   });
 
@@ -240,12 +244,19 @@ describe('PersonalizationMain', () => {
     it('lists the overview and every section under its group', async () => {
       await renderAt('/hub/1/personalization');
 
-      for (const heading of ['Identity', 'Behavior', 'Resources (0)']) {
+      for (const heading of ['Identity and behavior (4)', 'Content (1)', 'Resources (0)']) {
         expect(sidebar().getByText(heading)).toBeInTheDocument();
       }
-      for (const item of ['Overview', 'Chatbot name', 'Role & description', 'Response style & tone', 'Available languages']) {
+      for (const item of ['Overview', 'Chatbot name', 'Role & description', 'Response style & tone', 'Answer length', 'Available languages']) {
         expect(sidebar().getByText(item)).toBeInTheDocument();
       }
+    });
+
+    it('counts a flagged section under its group once the hub has the flag', async () => {
+      await renderAt('/hub/1/personalization', undefined, [], { RECENT_CONTENT_TUNING: true });
+
+      expect(sidebar().getByText('Content (2)')).toBeInTheDocument();
+      expect(sidebar().getByText('Recent content')).toBeInTheDocument();
     });
 
     it('goes to a section, and back to the overview', async () => {
@@ -269,6 +280,46 @@ describe('PersonalizationMain', () => {
       fireEvent.click(sidebar().getByText(label));
 
       expect(path()).toBe(url);
+    });
+  });
+
+  describe('answer length', () => {
+    it('links to its own URL', async () => {
+      await renderAt('/hub/1/personalization');
+
+      fireEvent.click(sidebar().getByText('Answer length'));
+
+      expect(path()).toBe('/hub/1/personalization/answer-length');
+    });
+
+    it('shows it as added without SMS, as nothing is recommended', async () => {
+      await renderAt('/hub/1/personalization');
+
+      expect(await main().findByRole('button', { name: /Answer length.*Added/ })).toBeInTheDocument();
+    });
+
+    it('names the recommended length in the sidebar and on the overview while SMS is connected', async () => {
+      // Wins over the default renderAt sets, for this render only
+      vi.mocked(fetchTuningSuggestions).mockResolvedValueOnce(buildTuningSuggestions({ answer_length: { value: 'short', reasons: [{ code: 'sms_connected' }] } }));
+      await renderAt('/hub/1/personalization');
+
+      expect(await sidebar().findByText('Recommended: Short')).toBeInTheDocument();
+      expect(main().getByRole('button', { name: /Answer length.*Recommended: Short/ })).toBeInTheDocument();
+    });
+
+    it('opens its setting, without the chatbot preview, which would ignore the length being chosen', async () => {
+      await renderAt('/hub/1/personalization/answer-length');
+
+      expect(await screen.findByTestId('form')).toHaveTextContent('answerLength');
+      expect(main().queryByText('Preview')).not.toBeInTheDocument();
+    });
+
+    it('shows the length to someone who cannot change it', async () => {
+      allowed.UPDATE_HUB = false;
+      await renderAt('/hub/1/personalization/answer-length');
+
+      expect(main().getByRole('heading', { name: 'Standard' })).toBeInTheDocument();
+      expect(screen.queryByTestId('form')).not.toBeInTheDocument();
     });
   });
 
@@ -445,7 +496,7 @@ describe('PersonalizationMain', () => {
         await renderAt('/hub/1/personalization/resources', undefined, [{ ...resource, scenarios: ['speak_to_person', 'first_message'] }]);
 
         const item = main().getByRole('heading', { name: 'Help line' }).closest('button') as HTMLElement;
-        expect(within(item).getByText(/Scenarios:/)).toHaveTextContent('2 Scenarios:');
+        expect(within(item).getByText(/scenarios:/)).toHaveTextContent('2 scenarios:');
         expect(within(item).getAllByRole('listitem').map(entry => entry.textContent)).toEqual(['Speak to a person', 'Welcome / First end-user message']);
       });
 

@@ -29,6 +29,7 @@ import DataSourcesMain from '@pages/data-sources/DataSourcesMain.tsx'
 import EmailConfirmation from '@pages/EmailConfirmation';
 import ForgotPassword from '@pages/ForgotPassword.tsx'
 import HubSetupPage from '@pages/hub-setup/HubSetup.tsx'
+import AcceptInvitation from '@pages/invitation/AcceptInvitation.tsx'
 import JoinHub from '@pages/JoinHub.tsx';
 import Login from '@pages/Login.tsx'
 import NotebooksMain from '@pages/notebooks/NotebooksMain.tsx'
@@ -41,11 +42,21 @@ import Config from './Config';
 import { NetworkError, whenApiReachable } from './NetworkLayer';
 import { useSession } from './SessionContext.tsx'
 
+// Works signed in or out, so neither sign-in redirects nor onboarding ever send people away from it
+const INVITATION_PATH = '/invite';
+
+const PlatformAdminLayout = lazy(() => import('@pages/platform-admin/PlatformAdminLayout.tsx'));
 const PlatformAdminDashboard = lazy(() => import('@pages/platform-admin/Dashboard.tsx'));
 const PlatformAdminMessageReportsExport = lazy(() => import('@pages/platform-admin/MessageReportsExport.tsx'));
 const PlatformAdminExportHubConversations = lazy(() => import('@pages/platform-admin/ExportHubConversations.tsx'));
 const PlatformAdminHubDetails = lazy(() => import('@pages/platform-admin/HubDetails.tsx'));
 const PlatformAdminDeletedHubDetails = lazy(() => import('@pages/platform-admin/DeletedHubDetails.tsx'));
+const PlatformAdminUserDetails = lazy(() => import('@pages/platform-admin/UserDetails.tsx'));
+const PlatformAdminUsers = lazy(() => import('@pages/platform-admin/Users.tsx'));
+const PlatformAdminPlatformAdmins = lazy(() => import('@pages/platform-admin/PlatformAdmins.tsx'));
+const PlatformAdminHubs = lazy(() => import('@pages/platform-admin/Hubs.tsx'));
+const PlatformAdminUsersNeedingAttention = lazy(() => import('@pages/platform-admin/UsersNeedingAttention.tsx'));
+const PlatformAdminChurnedHubs = lazy(() => import('@pages/platform-admin/ChurnedHubs.tsx'));
 
 export function App() {
   const location = useLocation();
@@ -63,6 +74,7 @@ export function App() {
   const onboardUser = useCallback((user: User) => {
     // The URL names no usable hub, so its not-available page is shown instead of any onboarding
     if (session.hubUnavailable()) return;
+    if (location.pathname === INVITATION_PATH) return;
 
     const hasNoHub = !user.hubs || user.hubs.filter((h) => h.hub_membership && h.hub_membership.approved).length === 0;
 
@@ -145,13 +157,13 @@ export function App() {
 
           // This call sees the pre-restore session, which would send a super-admin away from their last hub; the layout effect covers them
           if (!user.is_admin) onboardUser(user);
-        } else if (!publicPaths.includes(location.pathname)) {
+        } else if (!publicPaths.includes(location.pathname) && location.pathname !== INVITATION_PATH) {
           navigate('/');
         }
       })
       .catch(error => {
         console.error('Error restoring session:', error); // e.g., `401 Unauthorized` error
-        if (location.pathname !== '/' && !publicPaths.includes(location.pathname)) {
+        if (location.pathname !== '/' && !publicPaths.includes(location.pathname) && location.pathname !== INVITATION_PATH) {
           navigate('/');
         }
       })
@@ -161,7 +173,8 @@ export function App() {
 
   const hasApprovedHub = Boolean(session.user?.hubs?.some(h => h.hub_membership?.approved));
 
-  const waitingForHub = session.isLoggedIn() && session.currentHub() === undefined;
+  // An invitation needs no current hub, so it doesn't wait for one
+  const waitingForHub = session.isLoggedIn() && session.currentHub() === undefined && location.pathname !== INVITATION_PATH;
   const needsRouteResolution = hasApprovedHub && (isHubTasksPending || isUserTasksPending) && !matchesHubPath(location.pathname, '/hub/setup');
   if (session.hubUnavailable()) {
     return (
@@ -222,6 +235,7 @@ return (
       </Route>
       <Route element={<InterstitialLayout />}>
         <Route path="confirm" element={<EmailConfirmation />} />
+        <Route path="invite" element={<AcceptInvitation />} />
       </Route>
 
       <Route element={<ProtectedRoute redirectPath='/' isAllowed={session.isLoggedIn()} />}>
@@ -237,26 +251,54 @@ return (
           <Route path="*" element={<NotFound />} />
         </Route>
         <Route element={<ProtectedRoute redirectPath='/not-found' isAllowed={can('IS_ADMIN').allowed} />}>
-          <Route
-            path="platform-admin"
-            element={<LazyRoute><PlatformAdminDashboard /></LazyRoute>}
-          />
-          <Route
-            path="platform-admin/message-reports"
-            element={<LazyRoute><PlatformAdminMessageReportsExport /></LazyRoute>}
-          />
-          <Route
-            path="platform-admin/export-hub-conversations"
-            element={<LazyRoute><PlatformAdminExportHubConversations /></LazyRoute>}
-          />
-          <Route
-            path="platform-admin/hubs/:hubId"
-            element={<LazyRoute><PlatformAdminHubDetails /></LazyRoute>}
-          />
-          <Route
-            path="platform-admin/hubs/:hubId/deleted"
-            element={<LazyRoute><PlatformAdminDeletedHubDetails /></LazyRoute>}
-          />
+          <Route element={<LazyRoute><PlatformAdminLayout /></LazyRoute>}>
+            <Route
+              path="platform-admin"
+              element={<LazyRoute><PlatformAdminDashboard /></LazyRoute>}
+            />
+            <Route
+              path="platform-admin/hubs"
+              element={<LazyRoute><PlatformAdminHubs /></LazyRoute>}
+            />
+            <Route
+              path="platform-admin/attention"
+              element={<LazyRoute><PlatformAdminUsersNeedingAttention /></LazyRoute>}
+            />
+            <Route
+              path="platform-admin/message-reports"
+              element={<LazyRoute><PlatformAdminMessageReportsExport /></LazyRoute>}
+            />
+            <Route
+              path="platform-admin/export-hub-conversations"
+              element={<LazyRoute><PlatformAdminExportHubConversations /></LazyRoute>}
+            />
+            <Route
+              path="platform-admin/hubs/:hubId"
+              element={<LazyRoute><PlatformAdminHubDetails /></LazyRoute>}
+            />
+            <Route
+              path="platform-admin/churned-hubs"
+              element={<LazyRoute><PlatformAdminChurnedHubs /></LazyRoute>}
+            />
+            <Route
+              path="platform-admin/hubs/:hubId/deleted"
+              element={<LazyRoute><PlatformAdminDeletedHubDetails /></LazyRoute>}
+            />
+            <Route
+              path="platform-admin/users"
+              element={<LazyRoute><PlatformAdminUsers /></LazyRoute>}
+            />
+            <Route
+              path="platform-admin/users/:userId"
+              element={<LazyRoute><PlatformAdminUserDetails /></LazyRoute>}
+            />
+            <Route element={<ProtectedRoute redirectPath='/not-found' isAllowed={can('IS_WRITE_ADMIN').allowed} />}>
+              <Route
+                path="platform-admin/platform-admins"
+                element={<LazyRoute><PlatformAdminPlatformAdmins /></LazyRoute>}
+              />
+            </Route>
+          </Route>
         </Route>
       </Route>
     </Routes>

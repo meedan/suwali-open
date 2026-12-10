@@ -72,6 +72,16 @@ export const personalizationFormMessages = defineMessages({
     defaultMessage: 'Save languages',
     description: 'Label for the button that saves changes to available languages, on its own page',
   },
+  answerLengthSave: {
+    id: 'global.saveAnswerLength',
+    defaultMessage: 'Save answer length',
+    description: 'Label for the button that saves changes to the answer length setting, on its own page',
+  },
+  recentContentSave: {
+    id: 'global.saveRecentContent',
+    defaultMessage: 'Save recent content',
+    description: 'Label for the button that saves changes to the recent content setting, on its own page',
+  },
   removeTitle: {
     id: 'global.confirmDeletePersonalizationTitle',
     defaultMessage: 'Remove personalization?',

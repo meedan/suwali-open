@@ -3,7 +3,7 @@
   display: flex;
   flex-flow: row wrap;
   gap: 16px;
-  margin: 16px 0 12px;
+  margin: 0 0 16px;
 }
 
 .hubSearch,
@@ -14,13 +14,13 @@
 }
 
 .iconGreen {
-  color: var(--color-green-33);
+  color: var(--color-positive);
 }
 
 .iconPink {
-  color: var(--color-pink-53);
+  color: var(--color-negative);
 }
 
 .iconYellow {
-  color: var(--color-yellow-38);
+  color: var(--color-neutral);
 }

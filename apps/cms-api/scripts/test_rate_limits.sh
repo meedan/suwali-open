@@ -6,15 +6,14 @@
 #
 # Defaults to http://localhost:3000. Requires curl and jq.
 #
-# Before running, set a valid user email/password and hub invite code:
-#   USER_EMAIL=... USER_PASSWORD=... INVITE_CODE=... ./test_rate_limits.sh
+# Before running, set a valid user email/password:
+#   USER_EMAIL=... USER_PASSWORD=... ./test_rate_limits.sh
 
 set -euo pipefail
 
 BASE_URL="${1:-http://localhost:3000}"
 USER_EMAIL="${USER_EMAIL:-user@example.org}"
 USER_PASSWORD="${USER_PASSWORD:-xyz123@@}"
-INVITE_CODE="${INVITE_CODE:-BTRCYR}"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -105,14 +104,14 @@ info "Sending 20 signup requests..."
 for i in $(seq 1 20); do
   code=$(status -X POST "$BASE_URL/api/signup" \
     -H "Content-Type: application/json" \
-    -d "{\"user\":{\"email\":\"smoke_${i}@example.com\",\"password\":\"Test1234!\",\"password_confirmation\":\"Test1234!\",\"invite_code\":\"$INVITE_CODE\"}}")
+    -d "{\"user\":{\"email\":\"smoke_${i}@example.com\",\"password\":\"Test1234!\",\"password_confirmation\":\"Test1234!\"}}")
   echo "  Attempt $i → HTTP $code"
 done
 
 info "21st attempt should be throttled (429)..."
 code=$(status -X POST "$BASE_URL/api/signup" \
   -H "Content-Type: application/json" \
-  -d "{\"user\":{\"email\":\"smoke_21@example.com\",\"password\":\"Test1234!\",\"password_confirmation\":\"Test1234!\",\"invite_code\":\"$INVITE_CODE\"}}")
+  -d "{\"user\":{\"email\":\"smoke_21@example.com\",\"password\":\"Test1234!\",\"password_confirmation\":\"Test1234!\"}}")
 echo "  Attempt 21 → HTTP $code"
 [[ "$code" == "429" ]] && pass "Signup throttle fires at attempt 21" \
                         || fail "Expected 429, got $code"

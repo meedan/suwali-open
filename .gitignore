@@ -1,5 +1,6 @@
 # Environment variables
 .env
+.env.sample.seen
 
 # Per-developer AI assistant settings (shared instructions live in AGENTS.md)
 **/.claude/settings.local.json

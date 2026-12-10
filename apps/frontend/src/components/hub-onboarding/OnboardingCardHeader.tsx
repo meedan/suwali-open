@@ -26,10 +26,11 @@ const OnboardingCardHeader = ({
       <div className={styles.hubCard}>
         <span className={styles.hubName}>{hub?.name}</span>
         <Avatar
-          picture={hub?.profile_picture_url ?? undefined}
+          kind="hub"
+          size="large"
+          stroke
+          picture={hub?.profile_picture_url}
           name={hub?.name}
-          fallback={hub?.name?.trim() ? hub?.name?.charAt(0).toUpperCase() : '…'}
-          className={styles.hubImage}
         />
       </div>
       <hgroup>

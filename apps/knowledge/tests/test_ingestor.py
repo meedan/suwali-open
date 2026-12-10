@@ -5,6 +5,7 @@ import re
 import tempfile
 import zipfile
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -314,7 +315,7 @@ def test_init_pipeline(
     ingestor._init_pipeline()
 
     # raw/.txt ingestion never sets the markdown provenance flag
-    mock_get_text_splitter.assert_called_once_with(text_is_markdown=False)
+    mock_get_text_splitter.assert_called_once_with(ingestor.settings, text_is_markdown=False)
     mock_pipeline.assert_called_once()
     assert ingestor.pipeline is not None
 
@@ -338,8 +339,8 @@ def test_init_pipeline_splits_summary_apart_as_markdown(
     ingestor.summary_block = "Summary block"
     ingestor._init_pipeline()
 
-    mock_get_text_splitter.assert_any_call(text_is_markdown=False)
-    mock_get_text_splitter.assert_any_call(text_is_markdown=True)
+    mock_get_text_splitter.assert_any_call(ingestor.settings, text_is_markdown=False)
+    mock_get_text_splitter.assert_any_call(ingestor.settings, text_is_markdown=True)
     text_splitter = mock_pipeline.call_args.kwargs["text_splitter"]
     assert isinstance(text_splitter, PrefixedTextSplitter)
     assert text_splitter.prefix == "Summary block"
@@ -366,7 +367,7 @@ def test_init_pipeline_passes_markdown_provenance(
     ingestor.text_is_markdown = True  # as set by the MarkItDown branch of _download_file
     ingestor._init_pipeline()
 
-    mock_get_text_splitter.assert_called_once_with(text_is_markdown=True)
+    mock_get_text_splitter.assert_called_once_with(ingestor.settings, text_is_markdown=True)
 
 
 @patch("app.services.ingestor.SimpleKGPipeline")
@@ -389,7 +390,48 @@ def test_init_pipeline_openai_extract_uses_ingestion_timeout(
     ingestor = Ingestor(1, "doc1", "file.txt", "")
     ingestor._init_pipeline()
 
-    assert mock_llm.call_args.kwargs["timeout"] == ingestor.llm_config.llm_ingestion_timeout_seconds
+    assert mock_llm.call_args.kwargs["timeout"] == ingestor.settings.llm.llm_ingestion_timeout_seconds
+
+
+@pytest.mark.parametrize(
+    ("model", "expected_params"),
+    [
+        ("gpt-4o-mini", {"response_format": {"type": "json_object"}, "temperature": 0.0}),
+        ("gpt-6-luna", {"response_format": {"type": "json_object"}, "reasoning_effort": "low"}),
+    ],
+)
+@patch("app.services.ingestor.load_settings")
+@patch("app.services.ingestor.resolve_provider", return_value="OPENAI")
+@patch("app.services.ingestor.SimpleKGPipeline")
+@patch("app.services.text_splitter_factory.TextSplitterFactory.get_text_splitter")
+@patch("app.services.embedder_factory.SentenceTransformerEmbeddings")
+@patch("app.services.ingestor.OpenAILLMWithTiming")
+@patch("app.services.ingestor.Neo4jClient")
+def test_init_pipeline_openai_extract_params_follow_the_model(
+    mock_neo4j_client: MagicMock,
+    mock_llm: MagicMock,
+    mock_embedder: MagicMock,
+    mock_get_text_splitter: MagicMock,
+    mock_pipeline: MagicMock,
+    mock_resolve: MagicMock,
+    mock_load_settings: MagicMock,
+    model: str,
+    expected_params: dict[str, Any],
+) -> None:
+    from app.core.llm_config import LLMProfile
+    from app.services.ingestor import Ingestor
+    from tests.conftest import make_llm_config, make_settings
+
+    mock_neo4j_client.return_value.get_driver.return_value = MagicMock()
+    mock_get_text_splitter.return_value = MagicMock()
+    mock_load_settings.return_value = make_settings(
+        llm=make_llm_config(llm_ingestor_extract=LLMProfile(model=model, temperature=0.0))
+    )
+
+    ingestor = Ingestor(1, "doc1", "file.txt", "")
+    ingestor._init_pipeline()
+
+    assert mock_llm.call_args.kwargs["model_params"] == expected_params
 
 
 @patch("app.services.ingestor.SimpleKGPipeline")
@@ -415,9 +457,9 @@ def test_init_pipeline_bedrock_extract_uses_ingestion_timeout(
     ingestor._init_pipeline()
 
     mock_create_chat_model.assert_called_once_with(
-        ingestor.llm_config.llm_ingestor_extract,
-        ingestor.llm_config,
-        timeout_seconds=ingestor.llm_config.llm_ingestion_timeout_seconds,
+        ingestor.settings.llm.llm_ingestor_extract,
+        ingestor.settings.llm,
+        timeout_seconds=ingestor.settings.llm.llm_ingestion_timeout_seconds,
     )
 
 
@@ -429,9 +471,9 @@ def test_classify_with_llm_uses_ingestion_timeout(mock_create_chat_model: MagicM
     ingestor._classify_with_llm("some fact-checking text sample")
 
     mock_create_chat_model.assert_called_once_with(
-        ingestor.llm_config.llm_ingestor_classify,
-        ingestor.llm_config,
-        timeout_seconds=ingestor.llm_config.llm_ingestion_timeout_seconds,
+        ingestor.settings.llm.llm_ingestor_classify,
+        ingestor.settings.llm,
+        timeout_seconds=ingestor.settings.llm.llm_ingestion_timeout_seconds,
     )
 
 
@@ -857,7 +899,7 @@ def test_run_raises_validation_error_for_blank_text(
     mock_init_pipeline.assert_not_called()
 
 
-@patch("app.core.ingestion_validation.Config")
+@patch("app.core.ingestion_validation.load_hub_config")
 @patch.object(Ingestor, "_init_pipeline")
 @patch.object(Ingestor, "_download_file", new_callable=AsyncMock)
 @patch.object(Ingestor, "_delete_existing_document")
@@ -909,10 +951,10 @@ async def test_extract_topics_is_resilient(mock_topic_extractor: MagicMock) -> N
     assert ingestor.topics == []
 
 
-@patch("app.services.ingestor.Config")
+@patch("app.services.ingestor.load_settings")
 @patch("app.services.ingestor.TopicExtractor")
 async def test_extract_topics_respects_disabled_flag(mock_topic_extractor: MagicMock, mock_config: MagicMock) -> None:
-    mock_config.return_value.topic_extraction_enabled = False
+    mock_config.return_value.hub.topic_extraction_enabled = False
 
     ingestor = Ingestor(1, "doc1", "", "Some raw text")
     await ingestor._extract_topics()
@@ -1048,10 +1090,10 @@ def test_extract_entity_glossary_populates_glossary(mock_extractor: MagicMock) -
     )
 
 
-@patch("app.services.ingestor.Config")
+@patch("app.services.ingestor.load_settings")
 @patch("app.services.ingestor.EntityGlossaryExtractor")
 def test_extract_entity_glossary_respects_disabled_flag(mock_extractor: MagicMock, mock_config: MagicMock) -> None:
-    mock_config.return_value.entity_glossary_enabled = False
+    mock_config.return_value.hub.entity_glossary_enabled = False
 
     ingestor = Ingestor(1, "doc1", "", "Some raw text")
     ingestor._extract_entity_glossary()

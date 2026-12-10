@@ -5,8 +5,8 @@
     padding-inline-end: 48px;
 
     &.scenarioCardPreviewed {
-      background-color: var(--color-purple-4);
-      border-color: var(--color-purple-67);
+      background-color: var(--list-item-active-background-color);
+      border-color: var(--list-item-active-border-color);
     }
   }
 

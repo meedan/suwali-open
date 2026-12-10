@@ -1,22 +1,20 @@
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { defineMessages, FormattedDate, FormattedMessage, useIntl } from 'react-intl';
-import { useNavigate, useParams } from 'react-router';
+import { Link, useParams } from 'react-router';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 
 import { isUnavailableError } from '@helpers/http';
-import { hubPath } from '@helpers/hubPath';
 import { getStatusTooltip, getTrialStatus, utcDateFormatOptions } from '@helpers/platform-admin';
 
-import { fetchAdminHubActivity, fetchAdminHubDetail, fetchAdminHubMemberships, updateAdminHub } from '@services/AdminService';
-
-import { useSession } from '@root/SessionContext';
+import { fetchAdminHubActivity, fetchAdminHubDetail, fetchAdminHubInvitations, fetchAdminHubMemberships, updateAdminHub } from '@services/AdminService';
 
 import usePageTitle from '@hooks/usePageTitle';
 import { useToast } from '@hooks/useToast';
 
-import Button, { ButtonLink } from '@ui-components/input/Button';
+import Button from '@ui-components/input/Button';
 import Checkbox from '@ui-components/input/Checkbox';
+import Avatar from '@ui-components/layout/Avatar';
 import Icon from '@ui-components/layout/Icon';
 import { PanelLoading } from '@ui-components/layout/LoadingIndicator';
 
@@ -24,12 +22,15 @@ import { Can } from '@components/Can';
 import CopyToClipboardButton from '@components/CopyToClipboardButton';
 
 import DeleteHubModal from './DeleteHubModal';
+import EnterHubButton from './EnterHubButton';
 import HubActivityTimeline from './HubActivityTimeline';
 import HubDataSources from './HubDataSources';
 import styles from './HubDetails.module.css';
 import HubEditorsTable from './HubEditorsTable';
+import HubInvitationsTable from './HubInvitationsTable';
 import HubMessaging from './HubMessaging';
 import HubMilestoneProgress from './HubMilestoneProgress';
+import PageHeader from './PageHeader';
 import StatusLegend from './StatusLegend';
 import StatusValue from './StatusValue';
 import UpdateCustomLimitsModal, { type LimitField } from './UpdateCustomLimitsModal';
@@ -38,9 +39,9 @@ import UpdateTrialEndDateModal from './UpdateTrialEndDateModal';
 
 const messages = defineMessages({
   backLink: {
-    id: 'global.adminDashboardTitle',
-    defaultMessage: 'Admin dashboard',
-    description: 'Title for the admin dashboard page or link to the dashboard',
+    id: 'global.activeHubs',
+    defaultMessage: 'Active hubs',
+    description: 'Reusable name of the platform-admin page listing hubs that haven’t been deleted, used as its title and in links to it',
   },
   editPlan: {
     id: 'admin.updatePlanModal.title',
@@ -66,8 +67,6 @@ const messages = defineMessages({
 
 const HubDetails = () => {
   const { hubId } = useParams<{ hubId: string }>();
-  const session = useSession();
-  const navigate = useNavigate();
   const intl = useIntl();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -75,18 +74,21 @@ const HubDetails = () => {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [trialEndDateModalOpen, setTrialEndDateModalOpen] = useState(false);
   const [editingLimitField, setEditingLimitField] = useState<LimitField | null>(null);
+  const [activityRequested, setActivityRequested] = useState(false);
 
-  const [hubQuery, membershipsQuery, activityQuery] = useQueries({
+  const [hubQuery, membershipsQuery, activityQuery, invitationsQuery] = useQueries({
     queries: [
       { queryKey: ['/admin/hubs', hubId], queryFn: () => fetchAdminHubDetail(Number(hubId)), enabled: !!hubId, staleTime: 5 * 60 * 1000, throwOnError: isUnavailableError },
       { queryKey: ['/admin/hubs', hubId, 'memberships'], queryFn: () => fetchAdminHubMemberships(Number(hubId)), enabled: !!hubId, staleTime: 5 * 60 * 1000 },
-      { queryKey: ['/admin/hubs', hubId, 'activity'], queryFn: () => fetchAdminHubActivity(Number(hubId)), enabled: !!hubId, staleTime: 5 * 60 * 1000 },
+      { queryKey: ['/admin/hubs', hubId, 'activity'], queryFn: () => fetchAdminHubActivity(Number(hubId)), enabled: !!hubId && activityRequested, staleTime: 5 * 60 * 1000 },
+      { queryKey: ['/admin/hubs', hubId, 'invitations'], queryFn: () => fetchAdminHubInvitations(Number(hubId)), enabled: !!hubId, staleTime: 5 * 60 * 1000 },
     ],
   });
 
   const hub = hubQuery.data;
   const memberships = membershipsQuery.data ?? [];
   const activity = activityQuery.data ?? [];
+  const invitations = invitationsQuery.data ?? [];
 
   usePageTitle(<>{hub?.name ?? ''}</>);
 
@@ -144,17 +146,11 @@ const HubDetails = () => {
 
   return (
     <main className={styles.adminHubDetailContainer}>
-      <header>
-        <div className={styles.hubInfo}>
-          <ButtonLink
-            aria-label={intl.formatMessage(messages.backLink)}
-            iconLeft={<Icon id="arrow_left" aria-hidden />}
-            size="large"
-            themeMode
-            variant="filled"
-            to="/platform-admin"
-          />
-          {hub?.id &&
+      <PageHeader
+        title={hub?.name}
+        upLink={{ to: '/platform-admin/hubs', label: intl.formatMessage(messages.backLink) }}
+        leading={hub && (
+          <>
             <CopyToClipboardButton
               label={`#${hub.id}`}
               size="large"
@@ -163,75 +159,57 @@ const HubDetails = () => {
               value={String(hub.id)}
               successMessage={intl.formatMessage(messages.copyHubIdSuccess)}
             />
-          }
-          <hgroup>
-            <h1>{hub?.name}</h1>
-          </hgroup>
-          {hub?.id &&
-            <Button
-              label={
+            <Avatar kind="hub" size="large" stroke name={hub.name} picture={hub.profile_picture_url} />
+          </>
+        )}
+        subtitle={hub && (
+          <>
+            <Link to={`/platform-admin/message-reports?hub_id=${hub.id}`}>
+              <FormattedMessage id="admin.messageReportsLabel" defaultMessage="Message reports" description="Label for links that open the message reports page" />
+            </Link>
+            <Link to={`/platform-admin/export-hub-conversations?hub_id=${hub.id}`}>
+              <FormattedMessage id="admin.exportHubConversationsLabel" defaultMessage="Export conversations" description="Name of the platform-admin page for exporting a hub’s conversations, used as its title and in links to it; names the page, not the action of exporting" />
+            </Link>
+            {hub.deletion_requested_at && (
+              <span className={styles.deletionScheduled}>
+                <Icon id="trash" aria-hidden />
                 <FormattedMessage
-                  id="admin.enterHub"
-                  defaultMessage="Enter hub"
-                  description="Button label to enter a hub as a super-admin"
+                  id="admin.hubDetailDeletionScheduled"
+                  defaultMessage="Deletion scheduled"
+                  description="Indicator shown on the hub detail page when the hub is flagged for deletion"
                 />
-              }
-              size="small"
-              onClick={async () => {
-                await session.setCurrentHubId(hub.id);
-                navigate(hubPath('/dashboard', hub.id));
-              }}
-            />
-          }
-          {hub?.id &&
-            <ButtonLink
-              className={styles.hubInfoNavButton}
-              label={<FormattedMessage id="admin.messageReportsLabel" defaultMessage="Message reports" description="Label for the button that opens the message reports page" />}
-              to={`/platform-admin/message-reports?hub_id=${hub.id}`}
-              size="small"
-            />
-          }
-          {hub?.id &&
-            <ButtonLink
-              className={styles.hubInfoNavButton}
-              label={<FormattedMessage id="admin.exportHubConversationsLabel" defaultMessage="Export hub conversations" description="Label for the button that opens the export hub conversations page, and that page’s title" />}
-              to={`/platform-admin/export-hub-conversations?hub_id=${hub.id}`}
-              size="small"
-            />
-          }
-          {hub?.deletion_requested_at ? (
-            <span className={styles.deletionScheduled}>
-              <Icon id="trash" aria-hidden />
-              <FormattedMessage
-                id="admin.hubDetailDeletionScheduled"
-                defaultMessage="Deletion scheduled"
-                description="Indicator shown on the hub detail page when the hub is flagged for deletion"
-              />
-            </span>
-          ) : hub?.id && (hub.plan === 'free' || hub.plan === 'free_unrestricted') && (
-            <Can action="IS_WRITE_ADMIN">
-              <Button
-                iconLeft={<Icon id="x" aria-hidden />}
-                label={
-                  <FormattedMessage
-                    id="admin.deleteHub"
-                    defaultMessage="Delete hub"
-                    description="Button label to delete a hub as a write super-admin"
-                  />
-                }
-                size="small"
-                themeMode
-                onClick={() => setDeleteModalOpen(true)}
-              />
-            </Can>
-          )}
-        </div>
-        <StatusLegend className={styles.legend} />
-      </header>
+              </span>
+            )}
+          </>
+        )}
+        actions={hub && (
+          <>
+            <EnterHubButton hubId={hub.id} />
+            {!hub.deletion_requested_at && (hub.plan === 'free' || hub.plan === 'free_unrestricted') && (
+              <Can action="IS_WRITE_ADMIN">
+                <Button
+                  iconLeft={<Icon id="x" aria-hidden />}
+                  label={
+                    <FormattedMessage
+                      id="admin.deleteHub"
+                      defaultMessage="Delete hub"
+                      description="Button label to delete a hub as a write super-admin"
+                    />
+                  }
+                  size="small"
+                  themeMode
+                  onClick={() => setDeleteModalOpen(true)}
+                />
+              </Can>
+            )}
+          </>
+        )}
+      />
+      <StatusLegend className={styles.legend} />
 
       {hub && (
         <>
-          <HubMilestoneProgress hub={hub} events={activity} pending={activityQuery.isPending} />
+          <HubMilestoneProgress hub={hub} />
           <div className={styles.sections}>
             <section>
               <FormattedMessage
@@ -332,15 +310,6 @@ const HubDetails = () => {
                     </dd>
                   </div>
                 )}
-                <div>
-                  <FormattedMessage
-                    id="global.inviteCode"
-                    defaultMessage="Invite code"
-                    description="Reusable label for invite code"
-                    tagName="dt"
-                  />
-                  <dd>{hub.invite_code ?? '—'}</dd>
-                </div>
               </dl>
             </section>
             <HubDataSources
@@ -358,7 +327,8 @@ const HubDetails = () => {
             deleteUserQueryKey={['/admin/hubs', hubId ?? '', 'memberships']}
             moveSourceHub={(hub.plan === 'free' || hub.plan === 'free_unrestricted') && memberships.length === 1 ? hub : undefined}
           />
-          <HubActivityTimeline events={activity} pending={activityQuery.isPending} />
+          {invitations.length > 0 && <HubInvitationsTable invitations={invitations} />}
+          <HubActivityTimeline events={activity} pending={activityQuery.isPending} onOpen={() => setActivityRequested(true)} />
           <UpdatePlanModal
             hubId={hub.id}
             currentPlan={hub.plan}

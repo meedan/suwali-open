@@ -50,6 +50,7 @@
     flex: 1;
     font: var(--font-18-semibold);
     margin: 0;
+    overflow-wrap: break-word;
     position: relative;
 
     .editIndicator {

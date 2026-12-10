@@ -194,7 +194,7 @@ RSpec.describe WebhookServices::TelegramService, type: :service do
     let!(:integration) { create(:telegram_messaging_integration, credentials: {bot_token: "token"}, active: true) }
     let!(:external_user) { create(:external_user, hub: integration.hub, platform: "telegram", external_id: "1111111") }
     let!(:conversation) { create(:conversation, hub: integration.hub, platform: "telegram", participant: external_user) }
-    let!(:document) { create(:document, source: create(:source, hub: integration.hub, source_type: :rss_feed)) }
+    let!(:document) { create(:document, :with_public_url, source: create(:source, hub: integration.hub)) }
     let!(:source_message) { create(:message, :outgoing, conversation: conversation, metadata: {answerable: true, document_ids_cited: [Base64.encode64("Document/#{document.id}")]}) }
 
     before do

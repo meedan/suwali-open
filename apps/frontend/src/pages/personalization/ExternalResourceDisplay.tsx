@@ -14,7 +14,7 @@ import { scenarioLabels } from './scenarioLabels';
 const messages = defineMessages({
   usedInScenarios: {
     id: 'global.usedInScenarios',
-    defaultMessage: '<strong>{count}</strong> {count, plural, one {Scenario} other {Scenarios}}:',
+    defaultMessage: '{count, plural, one {<strong>#</strong> scenario:} other {<strong>#</strong> scenarios:}}',
     description: 'Label showing how many scenarios use this resource',
   },
 });

@@ -11,8 +11,7 @@ import ListItem from '@ui-components/layout/ListItem';
 import { ListSkeleton } from '@ui-components/layout/LoadingIndicator';
 import Tooltip from '@ui-components/layout/Tooltip';
 
-import type { PersonalizationSection } from './personalizationSections';
-import { availablePersonalizationSections, personalizationGroupMessages } from './personalizationSections';
+import { availablePersonalizationSections, PERSONALIZATION_GROUPS, personalizationGroupMessages } from './personalizationSections';
 import SectionStatus from './SectionStatus';
 import { usePersonalizationHub } from './usePersonalizationHub';
 import { usePersonalizationProgress } from './usePersonalizationProgress';
@@ -24,8 +23,6 @@ const messages = defineMessages({
     description: 'Button label to add a new resource for the chatbot to use',
   },
 });
-
-const GROUPS: PersonalizationSection['group'][] = ['identity', 'behavior', 'resources'];
 
 type PersonalizationSidebarProps = {
   // The slug of the section being shown, or nothing for the overview
@@ -66,7 +63,7 @@ const PersonalizationSidebar = ({ activeSlug, activeResourceId, onSelect, onSele
         }
         onClick={() => onSelect()}
       />
-      {GROUPS.map(group => {
+      {PERSONALIZATION_GROUPS.map(group => {
         const groupSections = sections.filter(section => section.group === group);
 
         if (groupSections.length === 0) return null;
@@ -143,7 +140,7 @@ const PersonalizationSidebar = ({ activeSlug, activeResourceId, onSelect, onSele
 
         return (
           <div key={group}>
-            <ListHeader sticky title={<FormattedMessage {...personalizationGroupMessages[group]} />} />
+            <ListHeader count={groupSections.length} sticky title={<FormattedMessage {...personalizationGroupMessages[group]} />} />
             {groupSections.map(section => (
               <ListItem
                 key={section.id}

@@ -40,19 +40,18 @@ async def chat(
             [m.model_dump() for m in payload.history] if payload.history else None,
             payload.personalization.model_dump() if payload.personalization else None,
             payload.callback_url,
-            payload.recency_first_enabled,
             payload.existing_topics,
             [note.model_dump() for note in payload.conversation_context]
             if payload.conversation_context is not None
             else None,
-            payload.location_gate_enabled,
+            payload.hub_tuning.model_dump(),
             payload.debug,
             retry=Retry(max=config.rq_retry_max) if config.rq_retry_max > 0 else None,
             meta={"correlation_id": correlation_id.get()},
         )
         logger.info(
-            f"Chat task scheduled for hub: {payload.hub_id}, message_id: {payload.message_id}, job_id: {job.id}, recency_first_enabled: {payload.recency_first_enabled}, "
-            f"location_gate_enabled: {payload.location_gate_enabled}, "
+            f"Chat task scheduled for hub: {payload.hub_id}, message_id: {payload.message_id}, job_id: {job.id}, "
+            f"hub_tuning: {payload.hub_tuning.model_dump()}, "
             # only the count: the notes are personal data
             f"conversation_context_notes: {len(payload.conversation_context) if payload.conversation_context is not None else None}"
         )

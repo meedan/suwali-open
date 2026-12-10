@@ -26,9 +26,3 @@
   display: flex;
   gap: 8px;
 }
-
-.editorAvatar {
-  border-radius: var(--border-radius-circle);
-  height: var(--icon-size-24);
-  width: var(--icon-size-24);
-}

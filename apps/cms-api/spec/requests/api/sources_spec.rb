@@ -3,8 +3,8 @@ require "rails_helper"
 RSpec.describe "Sources API", type: :request do
   let!(:user) { create(:user) }
   let(:headers) { auth_headers_for(user) }
-  let!(:hub) { create(:hub, users: [user], invite_code: "SOURCE") }
-  let!(:other_hub) { create(:hub, invite_code: "OTHER1") }
+  let!(:hub) { create(:hub, users: [user]) }
+  let!(:other_hub) { create(:hub) }
 
   let(:valid_attributes) do
     {
@@ -1305,7 +1305,7 @@ describe "Sources API" do
           rss = instance_double(SourceIngestors::RssFeed)
           allow(rss).to receive(:configure).and_raise(
             SourceIngestors::HttpClient::ResponseTooLargeError,
-            "Response from https://example.com/feed.xml exceeded 5242880 bytes"
+            "Response from https://example.com/feed.xml exceeded 10485760 bytes"
           )
           allow(SourceIngestors::RssFeed).to receive(:new).and_return(rss)
         end
@@ -1476,7 +1476,7 @@ RSpec.describe "Sources API - Concurrent Creation", type: :request do
   it "does not allow exceeding source limit" do
     user = create(:user)
     headers = auth_headers_for(user)
-    free_hub = create(:hub, users: [user], invite_code: "FREE12", plan: :free)
+    free_hub = create(:hub, users: [user], plan: :free)
     create(:source, hub: free_hub, name: "Source 1")
     create(:source, hub: free_hub, name: "Source 2")
     params = {

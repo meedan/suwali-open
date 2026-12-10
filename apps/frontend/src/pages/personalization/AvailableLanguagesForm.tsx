@@ -1,34 +1,37 @@
-import clsx from 'clsx';
 import { useState } from 'react';
-import { defineMessages, FormattedMessage, useIntl } from 'react-intl';
+import { defineMessages, FormattedList, FormattedMessage, useIntl } from 'react-intl';
 import { useQuery } from '@tanstack/react-query';
 
 import type { BotAttributes } from '@customTypes/hub';
 
+import { differingLocalLanguageName, languageOptionLabel, localLanguageNames } from '@helpers/languages';
+
 import { fetchAbout } from '@services/AboutService';
 import { updateBotAttributes } from '@services/HubService';
 
-import Button from '@ui-components/input/Button';
+import { Select, SelectItem } from '@ui-components/input/SelectInput';
 import CheckboxCard from '@ui-components/layout/CheckboxCard';
 import FieldHeading from '@ui-components/layout/FieldHeading';
 import Icon from '@ui-components/layout/Icon';
+import RadioCard from '@ui-components/layout/RadioCard';
 
 import styles from './AvailableLanguagesForm.module.css';
+import LanguageName from './LanguageName';
 import personalizationStyles from './Personalization.module.css';
 import PersonalizationFormFooter from './PersonalizationFormFooter';
 import { personalizationFormMessages } from './personalizationFormMessages';
 import { personalizationMessages } from './personalizationSections';
 
 const messages = defineMessages({
-  setDefaultButton: {
-    id: 'global.setDefaultButton',
-    defaultMessage: 'Set default',
-    description: 'Button label to set a language as default',
+  chosenLanguages: {
+    id: 'global.availableLanguagesChosen',
+    defaultMessage: 'Languages your chatbot responds in',
+    description: 'Accessible name for the group of languages an admin picks for the chatbot to respond in, on the available languages setting',
   },
-  defaultLabel: {
-    id: 'global.default',
-    defaultMessage: 'Default',
-    description: 'Label or title for a default status of an item or selection',
+  defaultLanguage: {
+    id: 'global.defaultLanguage',
+    defaultMessage: 'Default language',
+    description: 'Reusable label for the language the chatbot uses by default',
   },
 });
 
@@ -41,7 +44,8 @@ type AvailableLanguagesFormProps = {
   onCancel?: () => void;
 };
 
-const ALL_LANGUAGES_VALUE = '__all__';
+// 'most' is saved as no supported languages: the chatbot then responds in whatever language the end-user writes in
+type LanguageMode = 'most' | 'chosen';
 
 const AvailableLanguagesForm = ({
   hubId,
@@ -60,62 +64,48 @@ const AvailableLanguagesForm = ({
 
   const languageOptions = aboutData?.languages || [];
 
-  const existingSupportedLanguages = currentBotAttributes.supported_languages || [];
-  const existingDefaultLanguage = currentBotAttributes.default_language || 'en';
-
   // Without a choice the chatbot responds in all languages, so there is then nothing to remove
   const canRemove = hasSavedValue && Boolean(currentBotAttributes.default_language || currentBotAttributes.supported_languages);
 
-  const savedLanguages = hasSavedValue && existingSupportedLanguages.length > 0 ? existingSupportedLanguages : [ALL_LANGUAGES_VALUE];
-  const savedDefaultLanguage = hasSavedValue ? existingDefaultLanguage : 'en';
+  const existingSupportedLanguages = currentBotAttributes.supported_languages || [];
+  const savedMode: LanguageMode = hasSavedValue && existingSupportedLanguages.length > 0 ? 'chosen' : 'most';
+  const savedDefaultLanguage = hasSavedValue ? currentBotAttributes.default_language || 'en' : 'en';
+  const savedChosenLanguages = savedMode === 'chosen' ? existingSupportedLanguages : [savedDefaultLanguage];
 
-  const [selectedLanguages, setSelectedLanguages] = useState<string[]>(savedLanguages);
+  const [mode, setMode] = useState<LanguageMode>(savedMode);
+  const [chosenLanguages, setChosenLanguages] = useState<string[]>(savedChosenLanguages);
   const [defaultLanguage, setDefaultLanguage] = useState(savedDefaultLanguage);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const isAllLanguages = selectedLanguages.includes(ALL_LANGUAGES_VALUE);
+  const handleModeChange = (newMode: LanguageMode) => {
+    setMode(newMode);
+    // Restricting starts from the default language, so the default is always one the chatbot responds in
+    if (newMode === 'chosen' && !chosenLanguages.includes(defaultLanguage)) {
+      setChosenLanguages([...chosenLanguages, defaultLanguage]);
+    }
+  };
 
-  const handleLanguageChange = (code: string, checked: boolean) => {
-    if (code === ALL_LANGUAGES_VALUE) {
-      if (checked) {
-        setSelectedLanguages([ALL_LANGUAGES_VALUE]);
-      } else {
-        setSelectedLanguages([defaultLanguage]);
-      }
+  const handleLanguageToggle = (code: string) => {
+    if (!chosenLanguages.includes(code)) {
+      setChosenLanguages([...chosenLanguages, code]);
       return;
     }
 
-    let updated: string[];
-    if (checked) {
-      updated = [...selectedLanguages.filter(l => l !== ALL_LANGUAGES_VALUE), code];
-    } else {
-      updated = selectedLanguages.filter(l => l !== code);
-      // If removing the default language, reset default to first remaining or 'en'
-      if (code === defaultLanguage && updated.length > 0) {
-        setDefaultLanguage(updated[0]);
-      }
-    }
-    setSelectedLanguages(updated);
-  };
-
-  const handleSetDefault = (code: string) => {
-    setDefaultLanguage(code);
-    // Ensure the language is selected
-    if (!selectedLanguages.includes(code)) {
-      setSelectedLanguages([...selectedLanguages, code]);
+    const remaining = chosenLanguages.filter(language => language !== code);
+    setChosenLanguages(remaining);
+    if (code === defaultLanguage) {
+      setDefaultLanguage(remaining[0]);
     }
   };
 
   const handleSubmit = async () => {
     setIsSubmitting(true);
 
-    const supportedLanguages = isAllLanguages ? [] : selectedLanguages;
-
     try {
       await updateBotAttributes(hubId!, {
         ...currentBotAttributes,
         default_language: defaultLanguage,
-        supported_languages: supportedLanguages,
+        supported_languages: mode === 'most' ? [] : chosenLanguages,
       });
       onSuccess?.();
     } catch {
@@ -125,14 +115,18 @@ const AvailableLanguagesForm = ({
     }
   };
 
-  const isDirty = defaultLanguage !== savedDefaultLanguage
-    || selectedLanguages.length !== savedLanguages.length
-    || selectedLanguages.some(code => !savedLanguages.includes(code));
+  const isDirty = mode !== savedMode
+    || defaultLanguage !== savedDefaultLanguage
+    || (mode === 'chosen' && (
+      chosenLanguages.length !== savedChosenLanguages.length
+      || chosenLanguages.some(code => !savedChosenLanguages.includes(code))
+    ));
 
   // Editing existing languages, cancelling means going back to what was saved
   const handleCancel = () => {
     if (hasSavedValue) {
-      setSelectedLanguages(savedLanguages);
+      setMode(savedMode);
+      setChosenLanguages(savedChosenLanguages);
       setDefaultLanguage(savedDefaultLanguage);
     } else {
       onCancel?.();
@@ -156,7 +150,10 @@ const AvailableLanguagesForm = ({
     }
   };
 
-  const isLanguageSelected = (code: string) => isAllLanguages || selectedLanguages.includes(code);
+  // The default has to be a language the chatbot responds in
+  const defaultLanguageOptions = mode === 'most'
+    ? languageOptions
+    : languageOptions.filter(language => chosenLanguages.includes(language.code));
 
   return (
       <div className={personalizationStyles.personalizationFormWrapper}>
@@ -165,84 +162,148 @@ const AvailableLanguagesForm = ({
           <FieldHeading
             label={
               <FormattedMessage
-                id="global.selectLanguage"
-                defaultMessage="Select the languages you would like your chatbot to respond in."
-                description="Description for cta around available languages setting"
+                id="global.availableLanguagesModeHeading"
+                defaultMessage="Choose which languages your chatbot responds in."
+                description="Instruction above the choice between the chatbot responding in most languages or only in the ones the admin picks, on the available languages setting"
               />
             }
-            description={
-              <>
+          />
+          <div className={styles.options}>
+            <RadioCard
+              id="languages-most"
+              name="language-mode"
+              size="large"
+              title={
+                <FormattedMessage
+                  id="global.availableLanguagesMost"
+                  defaultMessage="Most languages"
+                  description="Option on the available languages setting for the chatbot to respond in whatever language the end-user writes in, which works for most languages but not all"
+                />
+              }
+              description={
+                <>
+                  <span className={styles.paragraph}>
+                    <FormattedMessage
+                      id="global.availableLanguagesMostDescription"
+                      defaultMessage="Your chatbot tries to respond in the language each end-user writes in."
+                      description="Explains the most languages option on the available languages setting"
+                    />
+                    {languageOptions.length > 0 &&
+                      <>
+                        {' '}
+                        <FormattedMessage
+                          id="global.availableLanguagesReliable"
+                          defaultMessage="Its answers are most reliable in {languages}."
+                          description="Says which languages the chatbot’s answers are most reliable in. {languages} is a list of language names, such as: English, French, and Spanish"
+                          values={{ languages: <FormattedList key="languages" type="conjunction" value={localLanguageNames(languageOptions, intl.locale)} /> }}
+                        />
+                      </>
+                    }
+                  </span>
+                  <span className={styles.paragraph}>
+                    <FormattedMessage
+                      id="global.availableLanguagesCaveat"
+                      defaultMessage="In less common languages and dialects, its answers can be less accurate, and it may respond in a related language or in your default language instead."
+                      description="Warns that the chatbot’s answers in less common languages and dialects can be less accurate, or come in another language"
+                    />
+                  </span>
+                </>
+              }
+              selected={mode === 'most'}
+              value="most"
+              onChange={() => handleModeChange('most')}
+            />
+            <RadioCard
+              id="languages-chosen"
+              name="language-mode"
+              size="large"
+              title={
+                <FormattedMessage
+                  id="global.availableLanguagesOnlyChosen"
+                  defaultMessage="Only languages you choose"
+                  description="Option on the available languages setting for the chatbot to respond only in the languages the admin picks"
+                />
+              }
+              description={
                 <FormattedMessage
                   id="global.unsupportedLanguageDescription"
                   defaultMessage="If an end-user sends a message in an unsupported language, your chatbot will tell them so in that language."
                   description="Description for what happens when a user chats with the bot using an unsupported language"
                 />
-                {!canRemove && (
-                  <>
-                    {' '}
-                    <FormattedMessage
-                      id="global.availableLanguagesUnsetDescription"
-                      defaultMessage="Until you choose, your chatbot responds in all languages."
-                      description="Note on the available languages setting when none has been chosen yet, so the chatbot uses all languages"
-                    />
-                  </>
-                )}
-              </>
-            }
-          />
-          <CheckboxCard
-            className={styles.languageOption}
-            id="language-all"
-            title={
-              <FormattedMessage
-                id="global.allLanguages"
-                defaultMessage="All languages"
-                description="Label for all languages"
-              />
-            }
-            selected={isAllLanguages}
-            size="large"
-            description={
-              <FormattedMessage
-                id="global.allLanguagesLabelExtra"
-                defaultMessage="Including those added to the system in the future"
-                description="Extra note about including future available languages"
-              />
-            }
-            value={ALL_LANGUAGES_VALUE}
-            onChange={() => handleLanguageChange(ALL_LANGUAGES_VALUE, !isAllLanguages)}
-          />
-          <div className={styles.languageRows}>
-            {languageOptions.map((lang) => (
-              <div key={lang.code} className={styles.languageRow}>
-                <CheckboxCard
-                  className={clsx(styles.languageOption, { [styles.languageOptionImplied]: isAllLanguages })}
-                  disabled={isAllLanguages || lang.code === defaultLanguage}
-                  id={`language-${lang.code}`}
-                  title={lang.name}
-                  selected={isLanguageSelected(lang.code)}
-                  size="large"
-                  value={lang.code}
-                  onChange={() => handleLanguageChange(lang.code, !isLanguageSelected(lang.code))}
-                />
-                { isLanguageSelected(lang.code) &&
-                  <Button
-                    className={styles.languageDefault}
-                    iconLeft={defaultLanguage === lang.code ? <Icon id="check" aria-hidden /> : null}
-                    label={defaultLanguage === lang.code ? intl.formatMessage(messages.defaultLabel) : intl.formatMessage(messages.setDefaultButton)}
-                    size="small"
-                    themeMode={defaultLanguage !== lang.code}
-                    onClick={() => defaultLanguage !== lang.code ? handleSetDefault(lang.code) : null}
-                  />
-                }
-              </div>
-            ))}
+              }
+              selected={mode === 'chosen'}
+              value="chosen"
+              onChange={() => handleModeChange('chosen')}
+            >
+              {/* Inside the card, so the languages read as part of this choice */}
+              {mode === 'chosen' &&
+                <fieldset aria-label={intl.formatMessage(messages.chosenLanguages)} className={personalizationStyles.fieldGroup}>
+                  <div className={styles.languageOptions}>
+                    {languageOptions.map(language => {
+                      const isChosen = chosenLanguages.includes(language.code);
+                      const localName = differingLocalLanguageName(language, intl.locale);
+
+                      return (
+                        <CheckboxCard
+                          key={language.code}
+                          // The chatbot has to respond in at least one language
+                          disabled={isChosen && chosenLanguages.length === 1}
+                          id={`language-${language.code}`}
+                          title={localName ?
+                            <FormattedMessage
+                              id="global.languageNameWithLocalName"
+                              defaultMessage="{ownName} ({localName})"
+                              description="A language’s own name followed by what the reader calls it, in a list of languages to pick from. Example: Español (Spanish)"
+                              values={{ ownName: <LanguageName key="ownName" language={language} />, localName }}
+                            /> :
+                            <LanguageName language={language} />
+                          }
+                          selected={isChosen}
+                          value={language.code}
+                          onChange={() => handleLanguageToggle(language.code)}
+                        />
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              }
+            </RadioCard>
           </div>
         </fieldset>
 
+        {/* With a single language chosen, it is the default */}
+        {(mode === 'most' || chosenLanguages.length > 1) &&
+          <Select
+            id="default-language"
+            // The label isn't tied to the select's trigger, so the trigger is named on its own
+            aria-label={intl.formatMessage(messages.defaultLanguage)}
+            label={
+              <FormattedMessage
+                id="global.defaultLanguage"
+                defaultMessage="Default language"
+                description="Reusable label for the language the chatbot uses by default"
+              />
+            }
+            helpContent={
+              <FormattedMessage
+                id="global.defaultLanguageDescription"
+                defaultMessage="Your chatbot starts conversations and writes summaries in this language. It also responds in it when it can’t detect which language an end-user wrote in."
+                description="Explains what the chatbot’s default language is used for, under the default language field on the available languages setting"
+              />
+            }
+            size="large"
+            value={defaultLanguage}
+            onValueChange={setDefaultLanguage}
+          >
+            {defaultLanguageOptions.map(language => (
+              <SelectItem key={language.code} value={language.code}>{languageOptionLabel(language, intl)}</SelectItem>
+            ))}
+          </Select>
+        }
+
         <PersonalizationFormFooter
           saveLabel={intl.formatMessage(hasSavedValue ? personalizationFormMessages.availableLanguagesSave : personalizationFormMessages.availableLanguagesAdd)}
-          canSave={(isAllLanguages || selectedLanguages.length > 0) && (!hasSavedValue || isDirty)}
+          canSave={!hasSavedValue || isDirty}
           isSubmitting={isSubmitting}
           onSave={handleSubmit}
           secondaryAction={hasSavedValue ? 'discard' : 'cancel'}
@@ -273,9 +334,9 @@ const AvailableLanguagesForm = ({
                 }}
               />
               <FormattedMessage
-                id="global.confirmDeleteLanguagesInfo"
-                defaultMessage="The chatbot will <strong>respond in all languages</strong> with English as the default."
-                description="Info message for confirmation dialog before removing languages setting"
+                id="global.confirmDeleteLanguagesMostInfo"
+                defaultMessage="Your chatbot will <strong>respond in most languages</strong> and start conversations in English."
+                description="Info in the confirmation dialog before removing the available languages setting, saying what the chatbot does afterward"
                 tagName="p"
                 values={{
                   strong: msg => <strong key="strong">{msg}</strong>,

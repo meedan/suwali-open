@@ -1,0 +1,44 @@
+.status,
+.matches,
+.recommended {
+  align-items: center;
+  display: inline-flex;
+  gap: 4px;
+
+  svg {
+    font-size: var(--icon-size-16);
+  }
+}
+
+.status {
+  color: var(--text-color-secondary);
+}
+
+.matches {
+  color: var(--color-positive);
+}
+
+.recommended {
+  color: var(--color-recommended);
+}
+
+.badge {
+  align-items: center;
+  border-radius: var(--border-radius-4);
+  display: inline-flex;
+  font: var(--font-12-regular);
+  gap: 2px;
+  margin-block: 0;
+  margin-inline-start: 8px;
+  padding: 2px 6px;
+}
+
+.recommendedBadge {
+  background-color: var(--color-purple-10);
+  color: var(--color-recommended);
+}
+
+.matchesBadge {
+  background-color: var(--color-green-10);
+  color: var(--color-positive);
+}

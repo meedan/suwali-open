@@ -3,20 +3,20 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.models.chat import AddContextNote, ChatRequest, ChatResponse, ContextNote, Message, Metadata, Role
+from app.models.chat import AddContextNote, ChatRequest, ChatResponse, ContextNote, HubTuning, Message, Metadata, Role
 from app.services.context_extractor import ContextExtraction
 from app.services.router.rag_router import RAGRouter
+from tests.conftest import make_hub_config, make_settings
 
 
 @pytest.fixture
 def router() -> RAGRouter:
+    hub_config = make_hub_config(
+        router_unified_classifier_decomposer=False, router_enable_internal_kb=False, router_enable_yago=False
+    )
     with (
-        patch("app.services.router.rag_router.Config") as mock_config,
-        patch("app.services.router.rag_router.LLMConfig"),
+        patch("app.services.router.rag_router.load_settings", return_value=make_settings(hub=hub_config)),
     ):
-        mock_config.return_value.router_unified_classifier_decomposer = False
-        mock_config.return_value.router_enable_internal_kb = False
-        mock_config.return_value.router_enable_yago = False
         return RAGRouter(hub_id=1)
 
 
@@ -306,7 +306,7 @@ async def test_parallel_classification_sees_the_conversation_context(router: RAG
         message="What is the population of my city?",
         history=[Message(role=Role.ASSISTANT, content="Hello!")],
         conversation_context=[],
-        location_gate_enabled=True,
+        hub_tuning=HubTuning(required_context=["location"]),
     )
 
     with patch("app.services.router.rag_router.Rewriter.apply", side_effect=lambda c, p, m: c):
@@ -314,4 +314,4 @@ async def test_parallel_classification_sees_the_conversation_context(router: RAG
 
     ctx = router.unified_classifier_decomposer.analyze.await_args.args[1]
     assert ctx.conversation_context == []
-    assert ctx.location_gate_enabled is True
+    assert ctx.hub_tuning.required_context == ["location"]

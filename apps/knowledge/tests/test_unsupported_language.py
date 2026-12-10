@@ -19,13 +19,12 @@ class TestLanguageNames:
 
 
 class TestCheckUnsupportedLanguage:
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
-    def _make_router(self, mock_llm_config: MagicMock, mock_config: MagicMock) -> RAGRouter:
-        mock_config.return_value.router_enable_internal_kb = False
-        mock_config.return_value.router_enable_yago = False
-        mock_config.return_value.router_parallel_execution = False
-        mock_config.return_value.router_unified_classifier_decomposer = False
+    @patch("app.services.router.rag_router.load_settings")
+    def _make_router(self, mock_config: MagicMock) -> RAGRouter:
+        mock_config.return_value.hub.router_enable_internal_kb = False
+        mock_config.return_value.hub.router_enable_yago = False
+        mock_config.return_value.hub.router_parallel_execution = False
+        mock_config.return_value.hub.router_unified_classifier_decomposer = False
         return RAGRouter(hub_id=1)
 
     @pytest.mark.asyncio

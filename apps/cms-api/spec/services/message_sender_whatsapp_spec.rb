@@ -148,7 +148,7 @@ RSpec.describe MessageSenderServices::WhatsappService, type: :service do
     end
 
     it "should send interactive message when message has buttons" do
-      document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      document = create(:document, :with_public_url, source: create(:source, hub: hub))
       message_with_buttons = create(:message, :outgoing, conversation: create(:conversation, hub: hub, platform: "whatsapp", participant: create(:external_user, platform: "whatsapp", external_id: "uid")), metadata: {answerable: true, document_ids_cited: [Base64.encode64("Document/#{document.id}")]})
 
       service = MessageSenderServices::WhatsappService.new(message_with_buttons)

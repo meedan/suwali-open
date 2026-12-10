@@ -294,7 +294,7 @@ def test_chat_api_refuses_a_location_dependent_question_without_a_note() -> None
         {
             "hub_id": HUB_ID,
             "message_id": 93006,
-            "location_gate_enabled": True,
+            "hub_tuning": {"required_context": ["location"]},
             "message": "When are the local elections?",
             "history": [],
             "conversation_context": [],
@@ -315,7 +315,7 @@ def test_chat_api_location_refusal_closes_with_the_configured_question() -> None
         {
             "hub_id": HUB_ID,
             "message_id": 93007,
-            "location_gate_enabled": True,
+            "hub_tuning": {"required_context": ["location"]},
             "message": "Where can I vote?",
             "history": [],
             "conversation_context": [],
@@ -349,7 +349,7 @@ def test_chat_api_question_naming_its_place_is_not_refused() -> None:
         {
             "hub_id": HUB_ID,
             "message_id": 93008,
-            "location_gate_enabled": True,
+            "hub_tuning": {"required_context": ["location"]},
             "message": "When are the elections in Lagos?",
             "history": [],
             "conversation_context": [],
@@ -363,9 +363,9 @@ def test_chat_api_question_naming_its_place_is_not_refused() -> None:
 
 
 @pytest.mark.order(5)
-@pytest.mark.parametrize("location_gate_enabled", [False, None])
+@pytest.mark.parametrize("hub_tuning", [{"required_context": []}, None])
 def test_chat_api_location_dependent_question_is_searched_when_the_gate_is_off(
-    location_gate_enabled: bool | None,
+    hub_tuning: dict[str, bool] | None,
 ) -> None:
     # the notes travel with every chat; a hub with the gate off, or one not sending the flag, is searched as written
     payload: dict[str, Any] = {
@@ -375,8 +375,8 @@ def test_chat_api_location_dependent_question_is_searched_when_the_gate_is_off(
         "history": [],
         "conversation_context": [],
     }
-    if location_gate_enabled is not None:
-        payload["location_gate_enabled"] = location_gate_enabled
+    if hub_tuning is not None:
+        payload["hub_tuning"] = hub_tuning
     data = _chat(payload)
 
     logger.info(f"Metadata: {data.get('metadata')}")
@@ -394,7 +394,7 @@ def test_chat_api_bare_location_resumes_the_refused_question() -> None:
         {
             "hub_id": HUB_ID,
             "message_id": 93010,
-            "location_gate_enabled": True,
+            "hub_tuning": {"required_context": ["location"]},
             "message": "Zagreb",
             # the welcome message is created alongside the first user message, so it sits before the refusal
             "history": [

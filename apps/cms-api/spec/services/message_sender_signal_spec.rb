@@ -41,7 +41,7 @@ RSpec.describe MessageSenderServices::SignalService, type: :service do
 
     described_class.new(message).send_message
 
-    expect(sent_params["message"]).to eq("Answer\n\nReply \"1\" to See sources.")
+    expect(sent_params["message"]).to eq("Answer\n\nReply “1” to See sources.")
     expect(message.reload.metadata["signal_options"]).to eq("1" => "see_sources_#{message.id}")
   end
 

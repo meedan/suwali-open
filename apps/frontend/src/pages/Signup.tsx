@@ -1,5 +1,4 @@
-import clsx from 'clsx';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { defineMessages, FormattedMessage, useIntl } from 'react-intl';
 
 import type { FormValidationRules } from '@helpers/forms';
@@ -7,7 +6,6 @@ import {
   validateEmail,
   validateField,
   validateForm,
-  validateInviteCode,
   validatePassword,
   validatePasswordStrength,
 } from '@helpers/forms';
@@ -20,7 +18,6 @@ import Button, { ButtonLink } from '@ui-components/input/Button';
 import Checkbox from '@ui-components/input/Checkbox';
 import TextInput from '@ui-components/input/TextInput';
 import FormErrorSummary from '@ui-components/layout/FormErrorSummary';
-import Icon from "@ui-components/layout/Icon";
 import PasswordStrength from '@ui-components/layout/PasswordStrength';
 
 import styles from '@pages/Login.module.css';
@@ -59,16 +56,6 @@ const messages = defineMessages({
     defaultMessage: 'Your password must contain 8 or more characters with a mix of letters, numbers, and symbols.',
     description: 'Instructions to the user for the requirements of the password they are creating'
   },
-  invitePlaceholder: {
-    id: 'signup.invitePlaceholder',
-    defaultMessage: 'Invite code',
-    description: 'Placeholder for the invite code field'
-  },
-  inviteCodeInvalidFormat: {
-    id: 'signup.inviteCodeInvalidFormat',
-    defaultMessage: 'Please provide a valid invite code.',
-    description: 'More verbose error message about invite code being incorrect format'
-  },
   unexpectedError: {
     id: 'global.unexpectedError',
     defaultMessage: 'An unexpected error occurred. Please try again.',
@@ -84,19 +71,9 @@ const Signup = () => {
   const [strength, setStrength] = useState<number>(0);
   const [passwordError, setPasswordError] = useState<string>('');
   const [showPassword, setShowPassword] = useState(false);
-  const [inviteCode, setInviteCode] = useState<string>('');
-  const [inviteCodeError, setInviteCodeError] = useState<string>('');
   const [errorSummary, setErrorSummary] = useState<string[]>([]);
   const [needsConfirmation, setNeedsConfirmation] = useState(false);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
-  const [showInviteCode, setShowInviteCode] = useState(false);
-  const inviteCodeRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (showInviteCode) {
-      inviteCodeRef.current?.focus();
-    }
-  }, [showInviteCode]);
 
   usePageTitle(
     <FormattedMessage
@@ -123,13 +100,6 @@ const Signup = () => {
       errorMessage: intl.formatMessage(messages.passwordStrength),
       requiredMessage: intl.formatMessage(messages.passwordRequired),
     },
-    {
-      id: 'signupInviteCode',
-      value: inviteCode,
-      setter: setInviteCodeError,
-      validator: validateInviteCode,
-      errorMessage: intl.formatMessage(messages.inviteCodeInvalidFormat),
-    },
   ] as FormValidationRules;
 
   const handlePassword = (newValue: string) => {
@@ -148,7 +118,7 @@ const Signup = () => {
 
   const handleConfirmedSignup = () => {
     setConfirmModalOpen(false);
-    signup(email, password, inviteCode)
+    signup(email, password)
       .then(() => {
         setNeedsConfirmation(true);
       })
@@ -251,65 +221,6 @@ const Signup = () => {
           onChange={() => setShowPassword(!showPassword)}
         />
         <PasswordStrength strength={strength} />
-
-        {!showInviteCode && (
-          <Button
-            className={styles.signupInviteToggle}
-            iconLeft={<Icon id="chevron_right" />}
-            label={
-              <FormattedMessage
-                id="global.signupInviteToggle"
-                defaultMessage="Have an invite code to join a team already on Suwali?"
-                description="Link to reveal the invite code field on the sign up form"
-              />
-            }
-            size="medium"
-            variant="text"
-            onClick={() => setShowInviteCode(true)}
-          />
-        )}
-        <div className={clsx(styles.signupInvite, !showInviteCode && styles.signupInviteHidden)}>
-          <FormattedMessage
-            id="global.signupInviteDescription"
-            defaultMessage="If you have been given an invite code to join an organization, please provide it below. Contact your administrator if you need help locating your invite code."
-            description="Description of using an invite code from an organization to join the system"
-            tagName="p"
-          />
-          <TextInput
-            ref={inviteCodeRef}
-            id="signupInviteCode"
-            error={inviteCodeError}
-            helpContent={
-              <FormattedMessage
-                id="global.signupinviteHelp"
-                defaultMessage="If you have an invite code from your organization provide it here. Don’t worry, this is optional to get started."
-                description="Help text for the invite code field to help users locate their code"
-              />
-            }
-            label={
-              <FormattedMessage
-                id="global.inviteCode"
-                defaultMessage="Invite code"
-                description="Reusable label for invite code"
-              />
-            }
-            labelContext={
-              <FormattedMessage
-                id="global.optional"
-                defaultMessage="Optional"
-                description="Reusable label for optional areas or inputs"
-              />
-            }
-            placeholder={intl.formatMessage(messages.invitePlaceholder)}
-            size="large"
-            value={inviteCode}
-            onBlur={e => validateField(validationRules, e.target.id)}
-            onChange={e => setInviteCode(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") handleSignup();
-            }}
-          />
-        </div>
         <FormErrorSummary
           errors={errorSummary}
         />

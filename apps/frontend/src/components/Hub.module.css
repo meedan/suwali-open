@@ -4,13 +4,7 @@
   gap: 8px;
 
   .hubAvatar {
-    border-radius: var(--border-radius-8);
-    flex: 0 0 var(--icon-size-36);
-    font: var(--font-12-regular);
-    height: var(--icon-size-36);
     transition: var(--hover-transition);
-    white-space: nowrap;
-    width: var(--icon-size-36);
 
     a:hover & {
       background-color: var(--list-item-active-background-color);
@@ -40,8 +34,7 @@
   }
 }
 
-.hubAvatarLoading,
-.hub .hubAvatar {
+.hubAvatarLoading {
   background-color: var(--background-color-bg0);
   border: solid 1px var(--border-color-panel);
   border-radius: var(--border-radius-8);

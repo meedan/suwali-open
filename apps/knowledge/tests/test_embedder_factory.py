@@ -29,58 +29,26 @@ def reset_embedder_factory() -> Generator[None, None]:
     EmbedderFactory.cleanup()
 
 
+def _config(**values: object) -> Config:
+    return Config.model_validate({"openai_api_key": "k", "redis_url": "redis://localhost:0", **values})
+
+
 def test_resolved_embedding_dimensions_defaults() -> None:
+    def dims(**values: object) -> int:
+        return resolved_embedding_vector_dimensions(_config(embedding_vector_dimensions=None, **values))
+
+    assert dims(embedding_model_provider="SBERT") == 768
+    assert dims(embedding_model_provider="OPENAI") == 1536
     assert (
-        resolved_embedding_vector_dimensions(
-            Config.model_validate(
-                {
-                    "openai_api_key": "k",
-                    "redis_url": "redis://localhost:0",
-                    "embedding_model_provider": "SBERT",
-                    "embedding_vector_dimensions": None,
-                }
-            )
-        )
-        == 768
-    )
-    assert (
-        resolved_embedding_vector_dimensions(
-            Config.model_validate(
-                {
-                    "openai_api_key": "k",
-                    "redis_url": "redis://localhost:0",
-                    "embedding_model_provider": "OPENAI",
-                    "embedding_vector_dimensions": None,
-                }
-            )
-        )
-        == 1536
-    )
-    assert (
-        resolved_embedding_vector_dimensions(
-            Config.model_validate(
-                {
-                    "openai_api_key": "k",
-                    "redis_url": "redis://localhost:0",
-                    "embedding_model_provider": "BEDROCK_COHERE",
-                    "embedding_model_name": "cohere.embed-multilingual-v3",
-                    "embedding_vector_dimensions": None,
-                }
-            )
+        dims(
+            embedding_model_provider="BEDROCK_COHERE",
+            embedding_model_name="cohere.embed-multilingual-v3",
+            text_splitter="FIXED_SIZE",
         )
         == 1024
     )
     assert (
-        resolved_embedding_vector_dimensions(
-            Config.model_validate(
-                {
-                    "openai_api_key": "k",
-                    "redis_url": "redis://localhost:0",
-                    "embedding_model_provider": "SBERT",
-                    "embedding_vector_dimensions": 512,
-                }
-            )
-        )
+        resolved_embedding_vector_dimensions(_config(embedding_vector_dimensions=512, embedding_model_provider="SBERT"))
         == 512
     )
 
@@ -170,15 +138,11 @@ def test_openai_embeddings_uses_configured_timeout(mock_openai_embeddings: Magic
 
 
 def test_resolved_embed_api_inherits_primary_when_unset() -> None:
-    c = Config.model_validate(
-        {
-            "openai_api_key": "k",
-            "redis_url": "redis://localhost:0",
-            "embedding_model_provider": "OPENAI",
-            "embedding_model_name": "text-embedding-3-small",
-            "embedding_vector_dimensions": None,
-            "embed_api_embedding_vector_dimensions": None,
-        }
+    c = _config(
+        embedding_vector_dimensions=None,
+        embed_api_embedding_vector_dimensions=None,
+        embedding_model_provider="OPENAI",
+        embedding_model_name="text-embedding-3-small",
     )
     assert resolved_embed_api_embedding_provider(c) == "OPENAI"
     assert resolved_embed_api_embedding_model_name(c) == "text-embedding-3-small"
@@ -187,14 +151,10 @@ def test_resolved_embed_api_inherits_primary_when_unset() -> None:
 
 
 def test_resolved_embed_api_partial_override() -> None:
-    c = Config.model_validate(
-        {
-            "openai_api_key": "k",
-            "redis_url": "redis://localhost:0",
-            "embedding_model_provider": "SBERT",
-            "embedding_model_name": "sentence-transformers/all-mpnet-base-v2",
-            "embed_api_embedding_model_name": "other/model",
-        }
+    c = _config(
+        embed_api_embedding_model_name="other/model",
+        embedding_model_provider="SBERT",
+        embedding_model_name="sentence-transformers/all-mpnet-base-v2",
     )
     assert resolved_embed_api_embedding_provider(c) == "SBERT"
     assert resolved_embed_api_embedding_model_name(c) == "other/model"

@@ -42,7 +42,7 @@ RSpec.describe "Topic Items API", type: :request do
     end
 
     it "does not notify the subscribers of the topic" do
-      public_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      public_document = create(:document, :with_public_url, source: create(:source, hub: hub))
 
       expect {
         post "/api/topic-items", params: {topic_id: other_topic.id, item_type: "Document", item_id: public_document.id}, headers: headers
@@ -158,7 +158,7 @@ RSpec.describe "Topic Items API", type: :request do
     end
 
     it "does not notify the subscribers of a topic it finds" do
-      public_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      public_document = create(:document, :with_public_url, source: create(:source, hub: hub))
       create(:topic, hub: hub, name: "Public transport")
 
       expect {

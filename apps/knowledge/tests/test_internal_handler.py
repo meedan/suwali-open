@@ -1,12 +1,12 @@
 from unittest.mock import MagicMock, patch
 
-from app.models.chat import ChatResponse, ErrorType, Metadata
+from app.models.chat import ChatResponse, ErrorType, HubTuning, Metadata
 from app.services.router.internal_handler import InternalKBHandler
 from app.services.router.models import KnowledgeSource, QueryContext
 
 
 @patch("app.services.router.internal_handler.Retriever")
-@patch("app.services.router.internal_handler.Config")
+@patch("app.services.router.internal_handler.current_hub_config")
 def test_internal_handler_forwards_answer_model_metadata(
     mock_config: MagicMock,
     mock_retriever_cls: MagicMock,
@@ -39,7 +39,30 @@ def test_internal_handler_forwards_answer_model_metadata(
 
 
 @patch("app.services.router.internal_handler.Retriever")
-@patch("app.services.router.internal_handler.Config")
+@patch("app.services.router.internal_handler.current_hub_config")
+def test_internal_handler_carries_election_guardrails_into_the_retriever_request(
+    mock_config: MagicMock,
+    mock_retriever_cls: MagicMock,
+) -> None:
+    # the generator rule and judge criterion read the flag off this request, not off the router's
+    mock_config.return_value.router_enable_internal_kb = True
+    mock_retriever_cls.return_value.run.return_value = ChatResponse(answer="ok", metadata=Metadata())
+
+    InternalKBHandler()._retrieve(
+        "Who should I vote for?",
+        QueryContext(
+            hub_id=3,
+            message_id=0,
+            original_query="Who should I vote for?",
+            hub_tuning=HubTuning(election_guardrails=True),
+        ),
+    )
+
+    assert mock_retriever_cls.call_args[0][0].hub_tuning.election_guardrails is True
+
+
+@patch("app.services.router.internal_handler.Retriever")
+@patch("app.services.router.internal_handler.current_hub_config")
 def test_internal_handler_forwards_bedrock_fallback_metadata(
     mock_config: MagicMock,
     mock_retriever_cls: MagicMock,
@@ -64,7 +87,7 @@ def test_internal_handler_forwards_bedrock_fallback_metadata(
 
 
 @patch("app.services.router.internal_handler.Retriever")
-@patch("app.services.router.internal_handler.Config")
+@patch("app.services.router.internal_handler.current_hub_config")
 def test_internal_handler_forwards_retriever_error_type_and_message(
     mock_config: MagicMock,
     mock_retriever_cls: MagicMock,
@@ -90,7 +113,7 @@ def test_internal_handler_forwards_retriever_error_type_and_message(
 
 
 @patch("app.services.router.internal_handler.Retriever")
-@patch("app.services.router.internal_handler.Config")
+@patch("app.services.router.internal_handler.current_hub_config")
 def test_internal_handler_crash_has_error_without_error_type(
     mock_config: MagicMock,
     mock_retriever_cls: MagicMock,

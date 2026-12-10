@@ -22,6 +22,7 @@ class User < ApplicationRecord
   has_many :conversations, as: :participant, dependent: :destroy
   has_many :message_reports, foreign_key: :reported_by_id, dependent: :destroy
   has_many :bulk_conversation_exports, foreign_key: :requested_by_id, dependent: :destroy
+  has_many :sent_hub_invitations, class_name: "HubInvitation", foreign_key: :invited_by_id, dependent: :nullify, inverse_of: :invited_by
 
   validates :email, presence: true
   validates :name, length: {maximum: 100}

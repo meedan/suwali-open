@@ -1,7 +1,9 @@
 import { IntlProvider } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider, useQuery, type UseQueryResult } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+
+import { updateBotAttributes } from '@services/HubService';
 
 import AvailableLanguagesForm from './AvailableLanguagesForm';
 
@@ -25,6 +27,17 @@ vi.mock('@ui-components/layout/Modal', () => ({
     ) : null,
 }));
 
+vi.mock('@ui-components/input/SelectInput', () => ({
+  Select: ({ children, value, onValueChange, 'aria-label': ariaLabel }: { children: React.ReactNode; value?: string; onValueChange?: (value: string) => void; 'aria-label'?: string }) => (
+    <select aria-label={ariaLabel} value={value} onChange={e => onValueChange?.(e.target.value)}>
+      {children}
+    </select>
+  ),
+  SelectItem: ({ children, value }: { children: React.ReactNode; value: string }) => (
+    <option value={value}>{children}</option>
+  ),
+}));
+
 const mockLanguages = [
   { code: 'en', name: 'English' },
   { code: 'pt', name: 'Português' },
@@ -44,6 +57,7 @@ const renderForm = (props: Partial<React.ComponentProps<typeof AvailableLanguage
 
 describe('AvailableLanguagesForm', () => {
   beforeEach(() => {
+    vi.mocked(updateBotAttributes).mockReset();
     vi.mocked(useQuery).mockReturnValue({
       data: { languages: mockLanguages },
       isPending: false,
@@ -52,54 +66,104 @@ describe('AvailableLanguagesForm', () => {
     } as UseQueryResult<unknown, unknown>);
   });
 
-  it('renders the form with language checkboxes', () => {
-    renderForm();
-    expect(screen.getByText('English')).toBeInTheDocument();
-    expect(screen.getByText('Português')).toBeInTheDocument();
-    expect(screen.getByText('Español')).toBeInTheDocument();
+  const defaultSelect = () => screen.getByRole('combobox', { name: 'Default language' });
+  const defaultOptions = () => within(defaultSelect()).getAllByRole('option').map(option => option.textContent);
+  const chooseOnly = () => fireEvent.click(screen.getByRole('radio', { name: /Only languages you choose/ }));
+
+  describe('most languages', () => {
+    it('is chosen until languages are saved, with English as the default', () => {
+      renderForm();
+
+      expect(screen.getByRole('radio', { name: /Most languages/ })).toBeChecked();
+      expect(defaultSelect()).toHaveValue('en');
+    });
+
+    it('names the languages answers are most reliable in, without offering them as a list to pick from', () => {
+      renderForm();
+
+      expect(screen.getByText(/each end-user writes in/)).toHaveTextContent('Your chatbot tries to respond in the language each end-user writes in. Its answers are most reliable in English, Portuguese, and Spanish.');
+      expect(screen.getByText(/In less common languages and dialects/)).toBeInTheDocument();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    });
+
+    it('offers every language as the default', () => {
+      renderForm();
+
+      expect(defaultOptions()).toEqual(['English', 'Português (Portuguese)', 'Español (Spanish)']);
+    });
+
+    it('saves no supported languages, along with the default', async () => {
+      renderForm();
+
+      fireEvent.change(defaultSelect(), { target: { value: 'es' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add languages' }));
+
+      await vi.waitFor(() => expect(updateBotAttributes).toHaveBeenCalledWith(1, { default_language: 'es', supported_languages: [] }));
+    });
   });
 
-  it('renders the "All Languages" checkbox checked by default', () => {
-    renderForm();
-    const allCheckbox = screen.getByRole('checkbox', { name: /all languages/i });
-    expect(allCheckbox).toBeChecked();
-  });
+  describe('only languages you choose', () => {
+    it('gives each language its own name, and followed by the reader’s name for it when that differs', () => {
+      renderForm();
+      chooseOnly();
 
-  it('disables individual language checkboxes when "All Languages" is checked', () => {
-    renderForm();
-    const enCheckbox = screen.getByRole('checkbox', { name: 'English' });
-    expect(enCheckbox).toBeDisabled();
-  });
+      expect(screen.getByRole('checkbox', { name: 'English' })).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: 'Español (Spanish)' })).toBeInTheDocument();
+      expect(screen.getByText('Español')).toHaveAttribute('lang', 'es');
+    });
 
-  it('enables individual language checkboxes when "All Languages" is unchecked', () => {
-    renderForm();
-    const allCheckbox = screen.getByRole('checkbox', { name: /all languages/i });
-    fireEvent.click(allCheckbox);
+    it('starts from the default language', () => {
+      renderForm();
+      chooseOnly();
 
-    // Non-default languages should be enabled
-    const ptCheckbox = screen.getByRole('checkbox', { name: 'Português' });
-    expect(ptCheckbox).not.toBeDisabled();
-  });
+      expect(screen.getByRole('checkbox', { name: 'English' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Português (Portuguese)' })).not.toBeChecked();
+    });
 
-  it('keeps the default language checkbox disabled when "All Languages" is unchecked', () => {
-    renderForm();
-    const allCheckbox = screen.getByRole('checkbox', { name: /all languages/i });
-    fireEvent.click(allCheckbox);
+    it('keeps the last language from being cleared, and makes it the default without asking', () => {
+      renderForm();
+      chooseOnly();
 
-    // Default language (en) should remain disabled (can't uncheck it)
-    const enCheckbox = screen.getByRole('checkbox', { name: 'English' });
-    expect(enCheckbox).toBeDisabled();
-  });
+      expect(screen.getByRole('checkbox', { name: 'English' })).toBeDisabled();
+      expect(screen.queryByRole('combobox', { name: 'Default language' })).not.toBeInTheDocument();
+    });
 
-  it('shows "Set default" buttons for non-default languages', () => {
-    renderForm();
-    const setDefaultButtons = screen.getAllByRole('button', { name: 'Set default' });
-    expect(setDefaultButtons.length).toBeGreaterThan(0);
-  });
+    it('offers only the chosen languages as the default', () => {
+      renderForm();
+      chooseOnly();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Español (Spanish)' }));
 
-  it('shows "Default" label for the current default language', () => {
-    renderForm();
-    expect(screen.getByRole('button', { name: 'Default' })).toBeInTheDocument();
+      expect(defaultOptions()).toEqual(['English', 'Español (Spanish)']);
+      expect(screen.getByRole('checkbox', { name: 'English' })).toBeEnabled();
+    });
+
+    it('moves the default to another chosen language when the default is cleared', () => {
+      renderForm();
+      chooseOnly();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Español (Spanish)' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Português (Portuguese)' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'English' }));
+
+      expect(defaultSelect()).toHaveValue('es');
+    });
+
+    it('saves the chosen languages', async () => {
+      renderForm();
+      chooseOnly();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Español (Spanish)' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Add languages' }));
+
+      await vi.waitFor(() => expect(updateBotAttributes).toHaveBeenCalledWith(1, { default_language: 'en', supported_languages: ['en', 'es'] }));
+    });
+
+    it('is chosen when languages are saved', () => {
+      renderForm({ hasSavedValue: true, currentBotAttributes: { supported_languages: ['en', 'pt'], default_language: 'pt' } });
+
+      expect(screen.getByRole('radio', { name: /Only languages you choose/ })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Português (Portuguese)' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Español (Spanish)' })).not.toBeChecked();
+      expect(defaultSelect()).toHaveValue('pt');
+    });
   });
 
   it('renders the submit button', () => {
@@ -123,20 +187,10 @@ describe('AvailableLanguagesForm', () => {
     expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
   });
 
-  it('says all languages are used, and offers nothing to remove, while none are saved', () => {
+  it('offers nothing to remove while no languages are saved', () => {
     renderForm({ hasSavedValue: true, currentBotAttributes: {} });
 
-    expect(screen.getByText(/Until you choose, your chatbot responds in all languages/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
-  });
-
-  it('does not say all languages are used once languages are saved', () => {
-    renderForm({
-      hasSavedValue: true,
-      currentBotAttributes: { supported_languages: ['en', 'pt'], default_language: 'en' },
-    });
-
-    expect(screen.queryByText(/Until you choose/)).not.toBeInTheDocument();
   });
 
   it('shows delete confirmation modal when remove is clicked', () => {
@@ -161,12 +215,19 @@ describe('AvailableLanguagesForm', () => {
     it('goes back to what was saved on discard', () => {
       renderForm({ hasSavedValue: true, currentBotAttributes: saved });
 
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Español' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Español (Spanish)' }));
       expect(screen.getByRole('button', { name: 'Save languages' })).toBeEnabled();
 
       fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
-      expect(screen.getByRole('checkbox', { name: 'Español' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Español (Spanish)' })).toBeChecked();
       expect(screen.getByRole('button', { name: 'Save languages' })).toBeDisabled();
+    });
+
+    it('counts switching to most languages as a change', () => {
+      renderForm({ hasSavedValue: true, currentBotAttributes: saved });
+
+      fireEvent.click(screen.getByRole('radio', { name: /Most languages/ }));
+      expect(screen.getByRole('button', { name: 'Save languages' })).toBeEnabled();
     });
   });
 });

@@ -1,5 +1,8 @@
 from unittest.mock import MagicMock, patch
 
+import pytest
+from pydantic import ValidationError
+
 from app.core.constants import JSON_STRAIGHT_QUOTES_INSTRUCTION
 from app.services.rephraser import QueryRephraser, QueryRephraserOutput
 
@@ -11,7 +14,7 @@ def _configure_parser(parser_patch: MagicMock) -> MagicMock:
     return mock_parser_instance
 
 
-@patch("app.services.rephraser.LLMConfig")
+@patch("app.services.rephraser.current_llm_config")
 @patch("app.services.rephraser.create_chat_model")
 @patch("app.services.rephraser.PydanticOutputParser")
 @patch("app.services.rephraser.PromptTemplate.from_template")
@@ -52,7 +55,7 @@ def test_rephrase_returns_variations(
     assert variations == expected_output.variations
 
 
-@patch("app.services.rephraser.LLMConfig")
+@patch("app.services.rephraser.current_llm_config")
 @patch("app.services.rephraser.create_chat_model")
 @patch("app.services.rephraser.PydanticOutputParser")
 @patch("app.services.rephraser.PromptTemplate.from_template")
@@ -80,6 +83,41 @@ def test_rephrase_returns_empty_on_exception(
     }
     assert variations == []
     mock_parser_instance.get_format_instructions.assert_called_once()
+
+
+@patch("app.services.rephraser.current_llm_config")
+@patch("app.services.rephraser.create_chat_model")
+@patch("app.services.rephraser.PydanticOutputParser")
+@patch("app.services.rephraser.PromptTemplate.from_template")
+@patch("app.services.rephraser.invoke_with_output_retry")
+def test_rephrase_drops_blank_variations(
+    mock_invoke: MagicMock,
+    mock_prompt_from_template: MagicMock,
+    mock_parser_factory: MagicMock,
+    mock_create: MagicMock,
+    mock_llm_config: MagicMock,
+) -> None:
+    """Empty and whitespace-only variations never reach the retriever."""
+    _configure_parser(mock_parser_factory)
+    mock_invoke.return_value = QueryRephraserOutput.model_construct(
+        variations=["", "   ", "alt. phrasing"], reasoning="mocked reasoning"
+    )
+
+    variations = QueryRephraser().rephrase("Original query")
+
+    assert variations == ["alt. phrasing"]
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\n"])
+def test_output_rejects_blank_variation(blank: str) -> None:
+    with pytest.raises(ValidationError):
+        QueryRephraserOutput(variations=["alt. phrasing", blank], reasoning="mocked reasoning")
+
+
+def test_output_strips_variation_whitespace() -> None:
+    output = QueryRephraserOutput(variations=["  alt. phrasing  "], reasoning="mocked reasoning")
+
+    assert output.variations == ["alt. phrasing"]
 
 
 def test_instructions_keep_user_premises_out_of_variations() -> None:

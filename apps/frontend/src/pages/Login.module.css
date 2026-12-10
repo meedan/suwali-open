@@ -60,31 +60,6 @@
   }
 }
 
-.signupInviteToggle {
-  border: solid 1px var(--border-color-panel);
-  margin: 24px 0 0;
-
-  span {
-    white-space: wrap;
-  }
-}
-
-.signupInviteHidden {
-  display: none;
-}
-
-.signupInvite {
-  background-color: var(--color-purple-10);
-  border-radius: var(--border-radius-8);
-  margin: 24px 0 16px;
-  padding: 0 16px 16px;
-
-  p {
-    font: var(--font-12-regular);
-    margin: 16px 0 0;
-  }
-}
-
 .loginFooter {
   align-items: center;
   border-top: solid 1px var(--border-color-panel);

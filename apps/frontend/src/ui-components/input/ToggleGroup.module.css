@@ -25,6 +25,16 @@
       background-color: var(--background-color-bg0);
       font-weight: var(--font-weight-semibold);
     }
+
+    &[data-disabled] {
+      color: var(--text-color-secondary);
+      cursor: not-allowed;
+      opacity: .6;
+
+      &:hover {
+        background-color: transparent;
+      }
+    }
   }
 
   &.variantMenu {
@@ -51,7 +61,7 @@
       }
 
       &[data-state="on"] {
-        background-color: var(--color-purple-10);
+        background-color: var(--list-item-active-background-color);
       }
     }
   }

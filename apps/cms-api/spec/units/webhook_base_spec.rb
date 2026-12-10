@@ -19,6 +19,12 @@ class TestService < WebhookServices::BaseService
   public :format_sources_message_text
 end
 
+class ShortLimitTestService < TestService
+  def fits_in_message?(text)
+    text.length <= 200
+  end
+end
+
 RSpec.describe WebhookServices::BaseService do
   it "can't be called directly" do
     service = described_class.new({})
@@ -30,36 +36,31 @@ RSpec.describe WebhookServices::BaseService do
   describe "#format_sources_message_text" do
     let(:service) { TestService.new({}) }
 
-    it "ensures unique external_urls in the output" do
+    it "ensures unique public_urls in the output" do
       # Mock I18n for the test
       i18n_double = double("I18n")
       stub_const("I18n", i18n_double)
+      stub_const("Message::NOTIFICATION_TITLE_MAX_LENGTH", 150)
       allow(i18n_double).to receive(:t).with(:message_no_public_sources_available_for_answer).and_return("No sources available")
       allow(i18n_double).to receive(:with_locale).and_yield
 
-      # Create mock source
-      source = double("Source", source_type: "rss_feed")
-
-      # Create mock documents with the same external_url
+      # Create mock documents with the same public_url
       document1 = double("Document",
         title: "First Article",
         content_snippet: "First article snippet",
-        external_url: "https://example.com/article",
-        source: source,
+        public_url: "https://example.com/article",
         active: true)
 
       document2 = double("Document",
         title: "Second Article (duplicate URL)",
         content_snippet: "Second article snippet",
-        external_url: "https://example.com/article", # Same URL as document1
-        source: source,
+        public_url: "https://example.com/article", # Same URL as document1
         active: true)
 
       document3 = double("Document",
         title: "Third Article",
         content_snippet: "Third article snippet",
-        external_url: "https://example.com/different-article",
-        source: source,
+        public_url: "https://example.com/different-article",
         active: true)
 
       # Create mock message_data_source_items
@@ -100,14 +101,13 @@ RSpec.describe WebhookServices::BaseService do
     it "omits the snippet line when a document has no content" do
       i18n_double = double("I18n")
       stub_const("I18n", i18n_double)
+      stub_const("Message::NOTIFICATION_TITLE_MAX_LENGTH", 150)
       allow(i18n_double).to receive(:with_locale).and_yield
 
-      source = double("Source", source_type: "rss_feed")
       document = double("Document",
         title: "No Content Article",
         content_snippet: "",
-        external_url: "https://example.com/article",
-        source: source,
+        public_url: "https://example.com/article",
         active: true)
       mdsi = double("MessageDataSourceItem", is_public_source_document?: true, item: document)
       message = double("Message")
@@ -121,15 +121,14 @@ RSpec.describe WebhookServices::BaseService do
     it "falls back to title and URL only when the snippets would overflow the message limit" do
       i18n_double = double("I18n")
       stub_const("I18n", i18n_double)
+      stub_const("Message::NOTIFICATION_TITLE_MAX_LENGTH", 150)
       allow(i18n_double).to receive(:with_locale).and_yield
 
-      source = double("Source", source_type: "rss_feed")
       documents = (1..10).map do |i|
         double("Document",
           title: "Article #{i}",
           content_snippet: "x" * 500,
-          external_url: "https://example.com/article-#{i}",
-          source: source,
+          public_url: "https://example.com/article-#{i}",
           active: true)
       end
       mdsis = documents.map { |document| double("MessageDataSourceItem", is_public_source_document?: true, item: document) }
@@ -163,29 +162,24 @@ RSpec.describe WebhookServices::BaseService do
       expect(result).to eq("No sources available")
     end
 
-    it "filters out non-public sources" do
+    it "filters out documents without a public_url" do
       # Mock I18n for the test
       i18n_double = double("I18n")
       stub_const("I18n", i18n_double)
+      stub_const("Message::NOTIFICATION_TITLE_MAX_LENGTH", 150)
       allow(i18n_double).to receive(:t).with(:message_no_public_sources_available_for_answer).and_return("No sources available")
       allow(i18n_double).to receive(:with_locale).and_yield
-
-      # Create mock sources
-      public_source = double("Source", source_type: "rss_feed")
-      private_source = double("Source", source_type: "google_drive")
 
       # Create mock documents
       public_document = double("Document",
         title: "Public Article",
         content_snippet: "Public article snippet",
-        external_url: "https://example.com/public",
-        source: public_source,
+        public_url: "https://example.com/public",
         active: true)
 
       private_document = double("Document",
         title: "Private Document",
-        external_url: "https://drive.google.com/file/123",
-        source: private_source,
+        public_url: nil,
         active: true)
 
       # Create mock message_data_source_items
@@ -209,6 +203,66 @@ RSpec.describe WebhookServices::BaseService do
       expect(result).not_to include("Private Document")
       expect(result).to include("https://example.com/public")
       expect(result).not_to include("https://drive.google.com/file/123")
+    end
+
+    it "drops entries from the end and says how many were left out when titles and URLs still overflow" do
+      i18n_double = double("I18n")
+      stub_const("I18n", i18n_double)
+      stub_const("Message::NOTIFICATION_TITLE_MAX_LENGTH", 150)
+      allow(i18n_double).to receive(:with_locale).and_yield
+      allow(i18n_double).to receive(:t).with(:message_sources_more, count: anything) { |_key, count:| "And #{count} more." }
+
+      documents = (1..60).map do |i|
+        double("Document", title: "Article #{i}", content_snippet: "", public_url: "https://example.com/#{i}/".ljust(100, "a"))
+      end
+      mdsis = documents.map { |document| double("MessageDataSourceItem", is_public_source_document?: true, item: document) }
+      message = double("Message", conversation: double("Conversation", language: "en"))
+      allow(message).to receive(:message_data_source_items).and_return(mdsis)
+
+      result = service.format_sources_message_text(message)
+
+      # 36 entries plus the "more" line take 4071 characters; a 37th would need 4184
+      expect(result.length).to be <= WebhookServices::BaseService::MAX_TEXT_MESSAGE_LENGTH
+      expect(result).to start_with("Article 1\nhttps://example.com/1/")
+      expect(result).to include("Article 36\nhttps://example.com/36/")
+      expect(result).not_to include("Article 37")
+      expect(result).to end_with("\n\nAnd 24 more.")
+    end
+
+    it "fits the list to the platform's own limit" do
+      i18n_double = double("I18n")
+      stub_const("I18n", i18n_double)
+      stub_const("Message::NOTIFICATION_TITLE_MAX_LENGTH", 150)
+      allow(i18n_double).to receive(:with_locale).and_yield
+      allow(i18n_double).to receive(:t).with(:message_sources_more, count: anything) { |_key, count:| "And #{count} more." }
+
+      documents = (1..5).map do |i|
+        double("Document", title: "Article #{i}", content_snippet: "Snippet #{i}", public_url: "https://example.com/article-#{i}")
+      end
+      mdsis = documents.map { |document| double("MessageDataSourceItem", is_public_source_document?: true, item: document) }
+      message = double("Message", conversation: double("Conversation", language: "en"))
+      allow(message).to receive(:message_data_source_items).and_return(mdsis)
+
+      result = ShortLimitTestService.new({}).format_sources_message_text(message)
+
+      expect(result).to eq("Article 1\nhttps://example.com/article-1\n\nArticle 2\nhttps://example.com/article-2\n\n" \
+        "Article 3\nhttps://example.com/article-3\n\nArticle 4\nhttps://example.com/article-4\n\nAnd 1 more.")
+    end
+
+    it "caps long titles the way topic notifications do" do
+      i18n_double = double("I18n")
+      stub_const("I18n", i18n_double)
+      stub_const("Message::NOTIFICATION_TITLE_MAX_LENGTH", 20)
+      allow(i18n_double).to receive(:with_locale).and_yield
+
+      document = double("Document", title: "A very long article title that goes on", content_snippet: "", public_url: "https://example.com/article")
+      mdsi = double("MessageDataSourceItem", is_public_source_document?: true, item: document)
+      message = double("Message")
+      allow(message).to receive(:message_data_source_items).and_return([mdsi])
+
+      result = service.format_sources_message_text(message)
+
+      expect(result).to eq("A very long article…\nhttps://example.com/article")
     end
   end
 end

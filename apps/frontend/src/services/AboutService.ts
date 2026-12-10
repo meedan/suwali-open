@@ -33,6 +33,7 @@ export type About = {
   max_file_size: string;
   max_files_per_upload: number;
   max_summary_length: number;
+  max_public_url_length: number;
   max_topic_name_length: number;
   max_resource_question_length: number;
   max_resource_description_length: number;

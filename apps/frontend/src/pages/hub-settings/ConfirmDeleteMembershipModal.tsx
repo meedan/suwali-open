@@ -8,6 +8,8 @@ import { Modal } from '@ui-components/layout/Modal';
 type ConfirmDeleteMembershipModalProps = {
   open: boolean;
   user: User | null;
+  // A request was never approved, so its person has no access to lose
+  approved: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 };
@@ -15,18 +17,25 @@ type ConfirmDeleteMembershipModalProps = {
 const ConfirmDeleteMembershipModal = ({
   open,
   user,
+  approved,
   onCancel,
   onConfirm,
 }: ConfirmDeleteMembershipModalProps) => (
   <Modal
     alert
-    title={
+    title={approved ? (
       <FormattedMessage
         id="global.confirmDeleteMembershipModaltitle"
-        defaultMessage="Remove editor?"
-        description="Confirmation dialog title before removing an editor."
+        defaultMessage="Remove member?"
+        description="Confirmation dialog title before removing someone, an editor or an admin, from the hub."
       />
-    }
+    ) : (
+      <FormattedMessage
+        id="global.confirmDeleteMembershipModalRequestTitle"
+        defaultMessage="Remove request?"
+        description="Confirmation dialog title before removing someone’s pending request to join the hub"
+      />
+    )}
     titleContext={<strong>{user?.name ? user?.name : user?.email}</strong>}
     open={open}
     size="small"
@@ -46,13 +55,19 @@ const ConfirmDeleteMembershipModal = ({
           onClick={onCancel}
         />
         <Button
-          label={
+          label={approved ? (
             <FormattedMessage
               id="global.confirmDeleteMembershipModalconfirm"
-              defaultMessage="Remove editor"
-              description="Confirmation dialog submit button label before removing an editor."
+              defaultMessage="Remove member"
+              description="Confirmation dialog submit button label before removing someone, an editor or an admin, from the hub."
             />
-          }
+          ) : (
+            <FormattedMessage
+              id="global.confirmDeleteMembershipModalRequestConfirm"
+              defaultMessage="Remove request"
+              description="Confirmation dialog submit button label before removing someone’s pending request to join the hub"
+            />
+          )}
           size="small"
           onClick={onConfirm}
         />
@@ -60,22 +75,29 @@ const ConfirmDeleteMembershipModal = ({
     }
     body={
       <>
-        <FormattedMessage
-          id="global.confirmDeleteMembershipModalwarningMessage"
-          defaultMessage="Editor <strong>{name}</strong> will be removed."
-          description="Confirmation dialog message before removing an editor."
-          tagName="p"
-          values={{
-            name: user?.name ? user?.name : user?.email,
-            strong: msg => (<strong key="strong">{msg}</strong>),
-          }}
-        />
-        <FormattedMessage
-          id="global.confirmDeleteMembershipModalinviteCodeWillBeInvalidated"
-          defaultMessage="The current invite code will be invalidated and a new one will be automatically created."
-          description="Confirmation dialog message before an invite code is recreated"
-          tagName="p"
-        />
+        {approved ? (
+          <FormattedMessage
+            id="global.confirmDeleteMembershipModalwarningMessage"
+            defaultMessage="<strong>{name}</strong> will be removed from this organization and lose access to it."
+            description="Confirmation dialog message before removing someone, an editor or an admin, from the organization."
+            tagName="p"
+            values={{
+              name: user?.name ? user?.name : user?.email,
+              strong: msg => (<strong key="strong">{msg}</strong>),
+            }}
+          />
+        ) : (
+          <FormattedMessage
+            id="global.confirmDeleteMembershipModalRequestWarning"
+            defaultMessage="The request from <strong>{name}</strong> to join this organization will be removed."
+            description="Confirmation dialog message before removing someone’s pending request to join the organization"
+            tagName="p"
+            values={{
+              name: user?.name ? user?.name : user?.email,
+              strong: msg => (<strong key="strong">{msg}</strong>),
+            }}
+          />
+        )}
         <FormattedMessage
           id="global.areYouSure"
           defaultMessage="Are you sure?"

@@ -7,6 +7,7 @@ import TextInput from './TextInput';
 
 type UrlInputProps = {
   id?: string;
+  className?: string;
   label?: React.ReactNode;
   helpContent?: React.ReactNode;
   placeholder?: string;
@@ -44,8 +45,8 @@ const UrlInput = ({ value, onChange, onBlur, error, inputProps, ...props }: UrlI
     <TextInput
       {...props}
       type="url"
-      // An address is not words to correct or to start with a capital
-      inputProps={{ spellCheck: false, autoCapitalize: 'none', ...inputProps }}
+      // An address is not words to correct or to start with a capital, and reads left to right in any language
+      inputProps={{ spellCheck: false, autoCapitalize: 'none', dir: 'ltr', ...inputProps }}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onBlur={handleBlur}

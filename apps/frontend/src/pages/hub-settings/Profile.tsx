@@ -135,10 +135,11 @@ const Profile = () => {
           />
           <div className={settingsStyles.updatePhotoContent}>
             <Avatar
-              className={settingsStyles.profilePhoto}
+              kind="hub"
+              size="xlarge"
+              stroke
               picture={previewUrl || hub?.profile_picture_url}
               name={hub?.name}
-              fallback={hub?.name.substring(0, 1)}
             />
             <div>
               <FormattedMessage

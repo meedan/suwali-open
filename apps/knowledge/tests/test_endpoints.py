@@ -1,13 +1,13 @@
 import re
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from loguru import logger
 
-from app.core.context import pipeline_step
+from app.core.context import current_hub_id, pipeline_step
 from app.main import app
 from app.models.chat import ChatResponse, ErrorType
 from app.services.redis_client import get_redis_client
@@ -320,7 +320,10 @@ def test_chat_without_personalization_still_works(mock_router_class: MagicMock) 
 
 
 @patch("app.routes.chat.RAGRouter")
-def test_chat_debug_returns_request_log(mock_router_class: MagicMock) -> None:
+def test_chat_debug_returns_request_log(mock_router_class: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    # a non-local DEPLOY_ENV from the container env would publish metrics and log their failures last
+    monkeypatch.setenv("DEPLOY_ENV", "local")
+
     async def route(_: Any) -> ChatResponse:
         with pipeline_step("internal_kb"):
             logger.info("Searching sources")
@@ -371,7 +374,7 @@ def test_chat_endpoint_with_callback_url_forwards_debug(
             },
         )
         assert response.status_code == 200
-        assert mock_queue_class.return_value.enqueue.call_args[0][11] is True
+        assert mock_queue_class.return_value.enqueue.call_args[0][10] is True
     finally:
         app.dependency_overrides.clear()
 
@@ -414,8 +417,15 @@ def test_chat_endpoint_with_callback_url_enqueues_job(
         mock_queue.enqueue.assert_called_once()
         call_args = mock_queue.enqueue.call_args
         assert call_args[0][0] == mock_process_chat
-        assert call_args[0][7] is None
-        assert call_args[0][8] == []
+        assert call_args[0][7] == []
+        assert call_args[0][9] == {
+            "recency_first": False,
+            "recency_window_days": 30,
+            "max_content_age_days": None,
+            "required_context": [],
+            "election_guardrails": False,
+            "answer_length": "long",
+        }
     finally:
         app.dependency_overrides.clear()
 
@@ -454,7 +464,7 @@ def test_chat_endpoint_with_callback_url_forwards_existing_topics(
         assert response.status_code == 200
 
         call_args = mock_queue.enqueue.call_args
-        assert call_args[0][8] == ["Elections", "Climate Policy"]
+        assert call_args[0][7] == ["Elections", "Climate Policy"]
     finally:
         app.dependency_overrides.clear()
 
@@ -467,7 +477,8 @@ def test_chat_endpoint_with_callback_url_forwards_existing_topics(
     [
         (None, None),
         ([], []),
-        ([{"id": "1", "text": "Lives in Lagos"}], [{"id": "1", "text": "Lives in Lagos"}]),
+        # a note sent without a type is a location
+        ([{"id": "1", "text": "Lives in Lagos"}], [{"id": "1", "type": "location", "text": "Lives in Lagos"}]),
     ],
 )
 def test_chat_endpoint_with_callback_url_forwards_conversation_context(
@@ -503,7 +514,7 @@ def test_chat_endpoint_with_callback_url_forwards_conversation_context(
         assert response.status_code == 200
 
         call_args = mock_queue.enqueue.call_args
-        assert call_args[0][9] == expected
+        assert call_args[0][8] == expected
     finally:
         app.dependency_overrides.clear()
 
@@ -511,22 +522,16 @@ def test_chat_endpoint_with_callback_url_forwards_conversation_context(
 @patch("app.routes.chat.process_chat")
 @patch("app.routes.chat.Queue")
 @patch("app.routes.chat.Config")
-def test_chat_endpoint_with_callback_url_passes_recency_first_enabled(
+def test_chat_endpoint_with_callback_url_passes_hub_tuning(
     mock_config: MagicMock,
     mock_queue_class: MagicMock,
     mock_process_chat: MagicMock,
 ) -> None:
     mock_config.return_value.rq_job_timeout = 600
     mock_config.return_value.rq_retry_max = 3
-
-    mock_redis = MagicMock()
-    app.dependency_overrides[get_redis_client] = lambda: mock_redis
-
-    mock_queue = mock_queue_class.return_value
-    mock_job = MagicMock()
-    mock_job.id = "job-recency"
-    mock_job.get_status.return_value = "queued"
-    mock_queue.enqueue.return_value = mock_job
+    app.dependency_overrides[get_redis_client] = lambda: MagicMock()
+    mock_queue_class.return_value.enqueue.return_value.id = "job-tuning"
+    mock_queue_class.return_value.enqueue.return_value.get_status.return_value = "queued"
 
     try:
         response = client.post(
@@ -534,57 +539,22 @@ def test_chat_endpoint_with_callback_url_passes_recency_first_enabled(
             json={
                 "hub_id": 1,
                 "message_id": 42,
-                "message": "Hello",
+                "message": "Who should I vote for?",
                 "callback_url": "http://example.com/callback",
-                "recency_first_enabled": True,
+                "hub_tuning": {"election_guardrails": True},
             },
         )
         assert response.status_code == 200
 
-        call_args = mock_queue.enqueue.call_args
-        assert call_args[0][7] is True
-    finally:
-        app.dependency_overrides.clear()
-
-
-@patch("app.routes.chat.process_chat")
-@patch("app.routes.chat.Queue")
-@patch("app.routes.chat.Config")
-@pytest.mark.parametrize("location_gate_enabled", [True, False, None])
-def test_chat_endpoint_with_callback_url_passes_location_gate_enabled(
-    mock_config: MagicMock,
-    mock_queue_class: MagicMock,
-    mock_process_chat: MagicMock,
-    location_gate_enabled: bool | None,
-) -> None:
-    mock_config.return_value.rq_job_timeout = 600
-    mock_config.return_value.rq_retry_max = 3
-
-    mock_redis = MagicMock()
-    app.dependency_overrides[get_redis_client] = lambda: mock_redis
-
-    mock_queue = mock_queue_class.return_value
-    mock_job = MagicMock()
-    mock_job.id = "job-location-gate"
-    mock_job.get_status.return_value = "queued"
-    mock_queue.enqueue.return_value = mock_job
-
-    payload: dict[str, Any] = {
-        "hub_id": 1,
-        "message_id": 42,
-        "message": "When are the elections?",
-        "callback_url": "http://example.com/callback",
-        "conversation_context": [],
-    }
-    if location_gate_enabled is not None:
-        payload["location_gate_enabled"] = location_gate_enabled
-
-    try:
-        response = client.post("/chat", json=payload)
-        assert response.status_code == 200
-
-        call_args = mock_queue.enqueue.call_args
-        assert call_args[0][10] is location_gate_enabled
+        # a key the cms leaves out is off
+        assert mock_queue_class.return_value.enqueue.call_args[0][9] == {
+            "recency_first": False,
+            "recency_window_days": 30,
+            "max_content_age_days": None,
+            "required_context": [],
+            "election_guardrails": True,
+            "answer_length": "long",
+        }
     finally:
         app.dependency_overrides.clear()
 
@@ -1212,7 +1182,7 @@ def test_summarize_endpoint_detects_language_when_not_provided(
     assert data["metadata"]["language"] == "fr"
     mock_detect_text.assert_called_once()
     mock_summarizer_class.assert_called_once_with(
-        ["Ceci est un texte en français à résumer."], language="fr", markdown=True
+        ["Ceci est un texte en français à résumer."], language="fr", markdown=True, llm_config=ANY
     )
 
 
@@ -1235,7 +1205,7 @@ def test_summarize_endpoint_detected_language_overrides_default_language(
     assert data["metadata"]["language"] == "fr"
     mock_detect_text.assert_called_once()
     mock_summarizer_class.assert_called_once_with(
-        ["Ceci est un texte en français à résumer."], language="fr", markdown=True
+        ["Ceci est un texte en français à résumer."], language="fr", markdown=True, llm_config=ANY
     )
 
 
@@ -1257,7 +1227,9 @@ def test_summarize_endpoint_falls_back_to_default_language_when_detection_fails(
     data = response.json()
     assert data["metadata"]["language"] == "es"
     mock_detect_text.assert_called_once()
-    mock_summarizer_class.assert_called_once_with(["Some English text to summarize."], language="es", markdown=True)
+    mock_summarizer_class.assert_called_once_with(
+        ["Some English text to summarize."], language="es", markdown=True, llm_config=ANY
+    )
 
 
 @patch("app.routes.summarize.Summarizer")
@@ -1511,6 +1483,22 @@ def test_topics_endpoint_with_text(mock_extractor_class: MagicMock) -> None:
     mock_extractor_class.return_value.extract.assert_called_once_with(
         "A long article about the general election", ["Elections"]
     )
+
+
+@patch("app.routes.topics.TopicExtractor")
+def test_topics_endpoint_extracts_within_the_hub_context(mock_extractor_class: MagicMock) -> None:
+    # language detection inside extract() loads the hub's LLM config from the context
+    seen_hub: list[object] = []
+
+    async def extract(*_: object) -> list[str]:
+        seen_hub.append(current_hub_id.get())
+        return []
+
+    mock_extractor_class.return_value.extract = extract
+
+    client.post("/topics/", json={"hub_id": 9, "text": "Some text"})
+
+    assert seen_hub == [9]
 
 
 @patch("app.routes.topics.TopicExtractor")

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.models.chat import ContextNote, ErrorType, Message, PersonalizationSettings
+from app.models.chat import ContextNote, ErrorType, HubTuning, Message, PersonalizationSettings
 from app.models.temporal import TemporalContext as TemporalContext
 from app.models.temporal import TemporalType as TemporalType
 
@@ -60,8 +61,9 @@ class QueryContext(BaseModel):
     person_entities: list[str] = Field(default_factory=list)
     # places the rewritten question names; the retriever ranks chunks that mention them first
     place_entities: list[str] = Field(default_factory=list)
-    recency_first_enabled: bool | None = None
-    location_gate_enabled: bool | None = None
+    hub_tuning: HubTuning = Field(default_factory=HubTuning)
+    # blocks until topic extraction is done (TimeoutError if too slow), so only call it from a worker thread
+    question_topics: Callable[[], list[str]] | None = Field(default=None, exclude=True, repr=False)
 
 
 class RouteDecision(BaseModel):

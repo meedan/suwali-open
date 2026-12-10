@@ -4,8 +4,8 @@ RSpec.describe "Notebooks API", type: :request do
   let!(:user) { create(:user) }
   let!(:other_user) { create(:user, email: Faker::Internet.email) }
   let(:headers) { auth_headers_for(user) }
-  let!(:hub) { create(:hub, users: [user], invite_code: "NTBOOK", contribution_code: "#contrib1000") }
-  let!(:other_hub) { create(:hub, users: [other_user], invite_code: "OTHER2", contribution_code: "#contrib2000") }
+  let!(:hub) { create(:hub, users: [user], contribution_code: "#contrib1000") }
+  let!(:other_hub) { create(:hub, users: [other_user], contribution_code: "#contrib2000") }
 
   let(:valid_attributes) do
     {
@@ -209,7 +209,7 @@ RSpec.describe "Notebooks API", type: :request do
       expect(response).to have_http_status(:ok)
       json = JSON.parse(response.body)
       expect(json["data"].size).to eq(3)
-      expect(json["data"].map { |d| d["name"] }).to include("My First Notebook", "Notebook 1", "Notebook 2")
+      expect(json["data"].map { |d| d["name"] }).to include(I18n.t(:default_notebook_name), "Notebook 1", "Notebook 2")
       expect(json["pagination"]).to be_present
       expect(json["pagination"]["total_count"]).to eq(3)
     end

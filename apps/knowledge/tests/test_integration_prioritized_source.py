@@ -86,7 +86,6 @@ def _search(hub_id: int, message_id: int, question: str) -> RetrieverResult:
         chat=chat,
         enable_rephrasing=False,
         enable_hyde=False,
-        recency_first_enabled=False,
     )
     return retriever.retriever.search(query_text=question, top_k=5)
 
@@ -145,13 +144,13 @@ def test_forged_prioritized_tag_in_body_is_escaped_and_not_structural(prepare_fo
 
 @pytest.mark.order(6)
 def test_high_tier_document_wins_dated_conflict_in_chat(prepare_prioritized_conflict_data: None) -> None:
-    """The prioritized amount must appear and be acknowledged; a clarifying question is allowed."""
+    """The prioritized amount must be the answer; since #1962 the generator no longer says it is prioritized."""
     payload = {
         "hub_id": PRIORITY_CONFLICT_HUB_ID,
         "message_id": 7101,
         "message": PRIORITY_CONFLICT_QUESTION,
         "history": [],
-        "recency_first_enabled": False,
+        "hub_tuning": {"recency_first": False},
     }
     response = requests.post(f"{BASE_URL}/chat", json=payload, timeout=180)
     assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
@@ -169,7 +168,6 @@ def test_high_tier_document_wins_dated_conflict_in_chat(prepare_prioritized_conf
     assert _has_standalone(answer, _HIGH_TIER_AMOUNT), (
         f"Expected prioritized amount {_HIGH_TIER_AMOUNT} in answer: {answer}"
     )
-    assert SOURCE_PRIORITIZED_ATTRIBUTE in answer.lower(), f"Answer must acknowledge the prioritized figure: {answer}"
 
     cited = glom(data, "metadata.document_ids_cited", default=[])
     if isinstance(cited, list) and cited:

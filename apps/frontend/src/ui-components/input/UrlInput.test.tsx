@@ -21,6 +21,12 @@ const input = () => screen.getByRole('textbox', { name: 'Address' });
 const type = (value: string) => fireEvent.change(input(), { target: { value } });
 
 describe('UrlInput', () => {
+  it('reads left to right in any language', () => {
+    renderInput();
+
+    expect(input()).toHaveAttribute('dir', 'ltr');
+  });
+
   it('adds https:// to the address when the field is left', () => {
     renderInput();
 

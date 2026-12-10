@@ -66,12 +66,6 @@ def _reset_retriever_cache() -> Generator[None, None, None]:
     Retriever._cache.clear()
 
 
-@pytest.fixture(autouse=True)
-def _disable_recency_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the recency-first path off: it builds a second, unmocked retriever."""
-    monkeypatch.setenv("RETRIEVER_RECENCY_FIRST_ENABLED", "false")
-
-
 def _rag_template_kwargs() -> dict[str, Any]:
     """Build a Retriever with every network dependency mocked and return the RagTemplate kwargs."""
     with (

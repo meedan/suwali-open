@@ -13,7 +13,7 @@ type ProfilePhotoUploaderProps = {
   className?: string;
   pictureUrl: string | null | undefined;
   name: string | undefined;
-  fallbackText: string | undefined;
+  email?: string;
   previewUrl: string | null;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   handleFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
@@ -26,7 +26,7 @@ export default function ProfilePhotoUploader({
     className,
     pictureUrl,
     name,
-    fallbackText,
+    email,
     previewUrl,
     fileInputRef,
     handleFileChange,
@@ -41,7 +41,8 @@ export default function ProfilePhotoUploader({
         styles.updatePhoto,
         className,
         {
-          [styles.compact]: variant === 'compact'
+          [styles.compact]: variant === 'compact',
+          [styles.organization]: type === 'organization',
         },
       )}
     >
@@ -62,10 +63,12 @@ export default function ProfilePhotoUploader({
       ))}
       <div className={styles.updatePhotoContent}>
         <Avatar
-          className={styles.profilePhoto}
+          kind={type === 'organization' ? 'hub' : 'person'}
+          size="xlarge"
+          stroke
           picture={previewUrl || pictureUrl}
           name={name}
-          fallback={fallbackText}
+          email={email}
         />
         <div className={styles.updatePhotoContentDetails}>
           {variant === 'full' && (type === 'profile' ? (

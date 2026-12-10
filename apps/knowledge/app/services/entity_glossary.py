@@ -7,10 +7,10 @@ from loguru import logger
 from pydantic import BaseModel, Field, ValidationError
 
 from app.core.circuit import LLMCircuitBreaker
-from app.core.config import Config
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import create_chat_model
 from app.core.llm_retry import invoke_with_output_retry
-from app.core.output_parsing import strict_format_instructions
+from app.core.output_parsing import repair_garbled_json, strict_format_instructions
+from app.core.settings import Settings, current_settings
 
 # Below this, a glossary pass adds nothing over per-chunk extraction.
 _MIN_TEXT_CHARS = 200
@@ -88,12 +88,11 @@ class EntityGlossaryExtractor:
     what makes chunk-local relationships visible from other chunks at retrieval time.
     """
 
-    def __init__(self, config: Config | None = None, llm_config: LLMConfig | None = None):
-        self.config = config or Config()
-        self.llm_config = llm_config or LLMConfig()
+    def __init__(self, settings: Settings | None = None):
+        self.settings = settings or current_settings()
 
     def extract(self, text: str, schema_guidance: str) -> list[GlossaryEntry]:
-        text_sample = (text or "")[: self.config.entity_glossary_max_input_chars]
+        text_sample = (text or "")[: self.settings.hub.entity_glossary_max_input_chars]
         if len(text_sample.strip()) < _MIN_TEXT_CHARS:
             logger.info("Text too short for an entity glossary pass, skipping")
             return []
@@ -113,22 +112,24 @@ class EntityGlossaryExtractor:
         prompt = PromptTemplate.from_template(_INSTRUCTIONS)
         format_parser: PydanticOutputParser[GlossaryOutput] = PydanticOutputParser(pydantic_object=GlossaryOutput)
         model = create_chat_model(
-            self.llm_config.llm_ingestor_glossary,
-            self.llm_config,
-            timeout_seconds=self.llm_config.llm_ingestion_timeout_seconds,
+            self.settings.llm.llm_ingestor_glossary,
+            self.settings.llm,
+            timeout_seconds=self.settings.llm.llm_ingestion_timeout_seconds,
         )
         # JsonOutputParser repairs truncated JSON and entries are validated one by one:
         # a looping model can hit its token limit mid-entry, and one bad tail entry must not void the rest
+        # repair_garbled_json fixes what the stock parser can't, e.g. a markdown escape copied into a name
         data = invoke_with_output_retry(
             {
                 "text": text_sample,
                 "schema_guidance": schema_guidance,
-                "max_entities": self.config.entity_glossary_max_entities,
+                "max_entities": self.settings.hub.entity_glossary_max_entities,
                 "output_format": strict_format_instructions(format_parser),
             },
             prompt=prompt,
             model=model,
             parser=JsonOutputParser(),
+            extra_after_strip=(repair_garbled_json,),
             reject_truncated=False,
             component="Entity glossary",
         )
@@ -179,4 +180,4 @@ class EntityGlossaryExtractor:
                     unique_aliases.append(alias)
 
             normalized.append(GlossaryEntry(name=name, label=label, aliases=unique_aliases))
-        return normalized[: self.config.entity_glossary_max_entities]
+        return normalized[: self.settings.hub.entity_glossary_max_entities]

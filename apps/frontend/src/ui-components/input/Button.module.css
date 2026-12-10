@@ -45,7 +45,7 @@
     }
 
     &.active {
-      background-color: var(--color-purple-10);
+      background-color: var(--list-item-active-background-color);
     }
   }
 

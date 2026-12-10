@@ -49,13 +49,12 @@ def _chat(
 
 def _make_router() -> RAGRouter:
     with (
-        patch("app.services.router.rag_router.Config") as mock_config,
-        patch("app.services.router.rag_router.LLMConfig"),
+        patch("app.services.router.rag_router.load_settings") as mock_settings,
         patch("app.services.router.rag_router.QueryClassifier"),
     ):
-        mock_config.return_value.router_enable_internal_kb = False
-        mock_config.return_value.router_enable_yago = False
-        mock_config.return_value.router_unified_classifier_decomposer = False
+        mock_settings.return_value.hub.router_enable_internal_kb = False
+        mock_settings.return_value.hub.router_enable_yago = False
+        mock_settings.return_value.hub.router_unified_classifier_decomposer = False
         return RAGRouter(hub_id=1)
 
 
@@ -392,7 +391,7 @@ class TestRagAnswerLanguageEnforcement:
         retriever = Retriever.__new__(Retriever)
         retriever.lang = lang
         retriever.chat = _chat(default_language=default_language)
-        retriever.llm_config = MagicMock()
+        retriever.settings = MagicMock()
         return retriever
 
     @patch("app.services.language._llm.create_chat_model")
@@ -658,7 +657,7 @@ class TestErrorMessageLanguageEnforcement:
 
     @patch("app.services.language._llm.create_chat_model")
     @patch("app.core.errors.create_chat_model")
-    @patch("app.core.errors.LLMConfig")
+    @patch("app.core.errors.current_llm_config")
     def test_wrong_language_message_is_rewritten(
         self,
         mock_llm_config: MagicMock,
@@ -680,7 +679,7 @@ class TestErrorMessageLanguageEnforcement:
 
     @patch("app.services.language._llm.create_chat_model")
     @patch("app.core.errors.create_chat_model")
-    @patch("app.core.errors.LLMConfig")
+    @patch("app.core.errors.current_llm_config")
     def test_matching_language_message_is_returned_unchanged(
         self,
         mock_llm_config: MagicMock,
@@ -697,7 +696,7 @@ class TestErrorMessageLanguageEnforcement:
         mock_rewrite_create.assert_not_called()
 
     @patch("app.core.errors.create_chat_model")
-    @patch("app.core.errors.LLMConfig")
+    @patch("app.core.errors.current_llm_config")
     def test_no_resources_skips_the_gate(
         self, mock_llm_config: MagicMock, mock_create: MagicMock, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -713,7 +712,7 @@ class TestErrorMessageLanguageEnforcement:
 
     @patch("app.services.language._llm.create_chat_model")
     @patch("app.core.errors.create_chat_model")
-    @patch("app.core.errors.LLMConfig")
+    @patch("app.core.errors.current_llm_config")
     def test_failed_rewrite_keeps_the_original_message(
         self,
         mock_llm_config: MagicMock,

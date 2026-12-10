@@ -137,11 +137,14 @@ const PersonalizationMain = () => {
             ) : (
               <PersonalizationOverview onAddResource={() => selectResource('new')} onSelect={select} />
             )}
-            <PersonalizationPreview
-              hubId={hub?.id || 0}
-              defaultLanguage={hub?.bot_attributes?.default_language}
-              hubLanguages={hub?.bot_attributes?.supported_languages}
-            />
+            {/* The preview answers with what is saved, so it would read as broken beside the tuning being chosen */}
+            {section?.id !== 'recentContent' && section?.id !== 'answerLength' && (
+              <PersonalizationPreview
+                hubId={hub?.id || 0}
+                defaultLanguage={hub?.bot_attributes?.default_language}
+                hubLanguages={hub?.bot_attributes?.supported_languages}
+              />
+            )}
           </div>
         </div>
       </Layout.Main>

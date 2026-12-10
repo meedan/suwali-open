@@ -54,6 +54,22 @@ RSpec.describe HubActivityService, type: :service do
       expect(events.find { |e| e["type"] == "membership_removed" }["detail"]).to eq("member@example.com")
     end
 
+    it "links a member who still exists, and keeps a deleted member's email without a link" do
+      hub = create(:hub)
+      kept = create(:user, email: "kept@example.com")
+      gone = create(:user, email: "gone@example.com")
+      create(:hub_membership, hub: hub, user: kept)
+      create(:hub_membership, hub: hub, user: gone)
+      gone.destroy!
+
+      added = HubActivityService.new(hub.id).timeline.select { |e| e["type"] == "membership_added" }
+
+      expect(added.map { |e| e.slice("member_id", "detail") }).to contain_exactly(
+        {"member_id" => kept.id, "detail" => "kept@example.com"},
+        {"member_id" => nil, "detail" => "gone@example.com"}
+      )
+    end
+
     it "includes source_added and source_removed events naming the source" do
       hub = create(:hub)
       # insert_all! bypasses Source's async_destroy_with worker and any Knowledge Service push, which
@@ -129,14 +145,14 @@ RSpec.describe HubActivityService, type: :service do
       end
 
       event = HubActivityService.new(hub.id).timeline.find { |e| e["type"] == "plan_changed" }
-      expect(event["actor_email"]).to eq(actor.email)
+      expect(event).to include("actor_id" => actor.id, "actor_email" => actor.email)
     end
 
-    it "leaves actor_email nil when no audit session user was set" do
+    it "leaves the actor nil, not 0, when no audit session user was set" do
       hub = create(:hub)
 
       event = HubActivityService.new(hub.id).timeline.find { |e| e["type"] == "hub_created" }
-      expect(event["actor_email"]).to be_nil
+      expect(event).to include("actor_id" => nil, "actor_email" => nil)
     end
 
     it "sorts events newest first" do

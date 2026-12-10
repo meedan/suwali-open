@@ -76,7 +76,7 @@ class TopicSubscriptionNotificationWorker
       topics = merged.map(&:topic).sort_by(&:name)
       items = Document.where(id: document_ids.first(MAX_DIGEST_ITEMS)).order(created_at: :desc).to_a
 
-      content = Message.notification_content_summary(items.map { |item| item.title.to_s }, items.first.external_url, conversation.language)
+      content = Message.notification_content_summary(items.map { |item| item.title.to_s }, items.first.public_url, conversation.language)
       body = I18n.with_locale(conversation.language) do
         I18n.t(:"topic_notification_body_#{tone}", topic: topics.map(&:name).to_sentence, content: content)
       end

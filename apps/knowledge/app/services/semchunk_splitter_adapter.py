@@ -3,10 +3,12 @@ from typing import Any, Literal, cast
 
 import semchunk
 import tiktoken
+from loguru import logger
 from neo4j_graphrag.components.text_splitters.base import TextSplitter
 from neo4j_graphrag.components.types import TextChunk
 
 _MIN_RESPLIT_TOKENS = 16
+_TIKTOKEN_FALLBACK_ENCODING = "o200k_base"
 _RESPLIT_CHAR_MARGIN = 0.9
 
 
@@ -88,10 +90,12 @@ class SemchunkTextSplitterAdapter(TextSplitter):
         if tokenizer_provider == "TIKTOKEN":
             try:
                 tiktoken.encoding_for_model(model_name)
-            except KeyError as e:
-                raise ValueError(
-                    f"Model '{model_name}' is not recognized by tiktoken. Please use a valid OpenAI model name."
-                ) from e
+            except KeyError:
+                # tiktoken lags new model releases; current OpenAI chat models all use this encoding
+                logger.info(
+                    f"Model '{model_name}' unknown to tiktoken, counting tokens with {_TIKTOKEN_FALLBACK_ENCODING}"
+                )
+                self.model_name = _TIKTOKEN_FALLBACK_ENCODING
 
         self.chunker = self._make_chunker(chunk_size)
 

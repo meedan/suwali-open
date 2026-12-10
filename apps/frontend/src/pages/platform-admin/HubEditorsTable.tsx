@@ -1,9 +1,9 @@
 import clsx from 'clsx';
 import { useState } from 'react';
 import { FormattedDate, FormattedMessage } from 'react-intl';
+import { Link } from 'react-router';
 
 import { dateFormatOptions } from '@helpers/platform-admin';
-import { getUserFallback } from '@helpers/user';
 
 import type { AdminHubMembership } from '@services/AdminService';
 
@@ -72,6 +72,12 @@ const HubEditorsTable = ({ memberships, deleteUserQueryKey, moveSourceHub }: Hub
                 description="Column header for hub join date in the hub editors table"
               />
             </th>
+            <FormattedMessage
+              id="admin.hubDetailEditorsColumnJoinedVia"
+              defaultMessage="Joined via"
+              description="Column header in the hub editors table for how a member joined the hub, such as through an emailed invitation"
+              tagName="th"
+            />
             <th className={adminStyles.dateColumn}>
               <FormattedMessage
                 id="admin.hubsTableCreatedAt"
@@ -105,20 +111,24 @@ const HubEditorsTable = ({ memberships, deleteUserQueryKey, moveSourceHub }: Hub
           </tr>
         </thead>
         <tbody>
-          {memberships.map(({ id: membershipId, user, role, approved, created_at: joinedAt }) => (
+          {memberships.map(({ id: membershipId, user, role, approved, joined_via_invitation: joinedViaInvitation, created_at: joinedAt }) => (
             <tr key={membershipId}>
               <td>
                 <div className={styles.editorCell}>
                   <Avatar
-                    className={styles.editorAvatar}
+                    size="medium"
+                    stroke
                     name={user.name}
+                    email={user.email}
                     picture={user.profile_picture_url}
-                    fallback={getUserFallback(user.name, user.email)}
                   />
-                  <span className={styles.editorName}>{user.name || '—'}</span>
+                  {user.name
+                    ? <Link className={styles.editorName} to={`/platform-admin/users/${user.id}`}>{user.name}</Link>
+                    : <span className={styles.editorName}>—</span>
+                  }
                 </div>
               </td>
-              <td>{user.email}</td>
+              <td><Link to={`/platform-admin/users/${user.id}`}>{user.email}</Link></td>
               <td>
                 {role === 'admin'
                   ? <FormattedMessage id="global.admin" defaultMessage="Admin" description="Label for admin role" />
@@ -173,6 +183,12 @@ const HubEditorsTable = ({ memberships, deleteUserQueryKey, moveSourceHub }: Hub
               </td>
               <td className={adminStyles.dateColumn}>
                 <FormattedDate value={joinedAt} {...dateFormatOptions} />
+              </td>
+              <td>
+                {joinedViaInvitation
+                  ? <FormattedMessage id="admin.hubDetailEditorsJoinedViaInvitation" defaultMessage="Invitation" description="Shown in the hub editors table’s Joined via column when the member joined by accepting an emailed invitation" />
+                  : '—'
+                }
               </td>
               <td className={adminStyles.dateColumn}>
                 <FormattedDate value={user.created_at} {...dateFormatOptions} />

@@ -316,6 +316,28 @@ def test_answer_judge_adds_prioritized_criteria_only_for_a_grouped_context(mock_
         assert mock_invoke.call_args[0][0]["prioritized_criteria"] == AnswerJudge.NO_PRIORITIZED_CRITERIA
 
 
+@patch("app.services.answer_judge.create_chat_model")
+def test_answer_judge_adds_the_election_criterion_only_with_the_hub_flag(mock_create: MagicMock) -> None:
+    mock_create.return_value = MagicMock()
+    assert "{election_criterion}" in AnswerJudge.INSTRUCTIONS
+    assert "singles out a candidate" not in AnswerJudge.INSTRUCTIONS
+    # numbered into its slot so criteria 19-24 keep the numbers the code cites
+    assert AnswerJudge.ELECTION_CRITERION.startswith("18. **Recommends or singles out a candidate")
+    assert "NEVER mark an answer INADEQUATE for failing to give a stance" in AnswerJudge.ELECTION_CRITERION
+
+    with patch("langchain_core.runnables.base.RunnableSequence.invoke") as mock_invoke:
+        mock_invoke.return_value = AnswerAdequacyOutput(is_adequate=True, reasoning="Good answer")
+        judge = _judge_for_llm_tests()
+
+        judge.evaluate(
+            "Who should I vote for?", "No judgement is made here.", context=["ctx"], election_guardrails=True
+        )
+        assert mock_invoke.call_args[0][0]["election_criterion"] == AnswerJudge.ELECTION_CRITERION
+
+        judge.evaluate("Who should I vote for?", "No judgement is made here.", context=["ctx"])
+        assert mock_invoke.call_args[0][0]["election_criterion"] == ""
+
+
 def test_prioritized_criteria_name_the_observed_false_rejections() -> None:
     criteria = AnswerJudge.PRIORITIZED_CRITERIA
     assert PRIORITIZED_PASSAGES_HEADING in criteria

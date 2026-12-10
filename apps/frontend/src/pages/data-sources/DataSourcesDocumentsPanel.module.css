@@ -88,7 +88,8 @@
           font-size: var(--icon-size-18);
         }
 
-        span span {
+        /* The name only, not the avatar's initials beside it */
+        > span > span:last-child {
           display: block;
           overflow: hidden;
           text-overflow: ellipsis;

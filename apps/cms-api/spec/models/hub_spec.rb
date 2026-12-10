@@ -11,16 +11,6 @@ RSpec.describe Hub, type: :model do
     expect(hub).not_to be_valid
   end
 
-  it "should have an invite code" do
-    hub = create(:hub)
-    expect(hub.invite_code).not_to be_nil
-  end
-
-  it "should generate invite code" do
-    hub = create(:hub, invite_code: nil)
-    expect(hub.invite_code).not_to be_nil
-  end
-
   it "has users" do
     hub = create(:hub)
     user = create(:user)
@@ -97,66 +87,6 @@ RSpec.describe Hub, type: :model do
       expect {
         expect { Hub.create_with_organization!(name: "a" * 101, plan: :enterprise) }.to raise_error(ActiveRecord::RecordInvalid)
       }.not_to change(Organization, :count)
-    end
-  end
-
-  describe "invite code generation" do
-    it "generates 6-character Base-36 invite code" do
-      code = Hub.generate_invite_code
-      expect(code).to match(/\A[A-Z0-9]{6}\z/)
-      expect(code.length).to eq(6)
-    end
-
-    it "generates uppercase invite codes" do
-      code = Hub.generate_invite_code
-      expect(code).to eq(code.upcase)
-    end
-
-    it "reserves invite codes to prevent reuse" do
-      code = Hub.generate_invite_code
-      expect(HubReservedInviteCode.exists?(code: code)).to be true
-    end
-
-    it "does not reuse existing invite codes" do
-      hub1 = create(:hub)
-      code1 = hub1.invite_code
-
-      # Reserve the code1 to ensure it's in the reserved codes table
-      expect(HubReservedInviteCode.exists?(code: code1)).to be true
-
-      # Force generate_invite_code to try the same code first, then a different one
-      allow(SecureRandom).to receive(:random_number).and_return(code1.to_i(36), 999999)
-
-      code2 = Hub.generate_invite_code
-      expect(code2).not_to eq(code1)
-    end
-
-    it "handles concurrent collisions with retry" do
-      # Create a reserved code first
-      reserved_code = 123456
-      HubReservedInviteCode.create!(code: reserved_code.to_s(36).upcase.rjust(6, "0"))
-
-      # Simulate collision by stubbing to return reserved code first, then different value
-      allow(SecureRandom).to receive(:random_number).and_return(reserved_code, 789012)
-
-      code = Hub.generate_invite_code
-
-      expect(code).not_to eq(reserved_code.to_s(36).upcase.rjust(6, "0"))
-      expect(HubReservedInviteCode.count).to eq(2)
-    end
-
-    it "raises error after max retries" do
-      # Create a reserved code
-      reserved_code = 123456
-      HubReservedInviteCode.create!(code: reserved_code.to_s(36).upcase.rjust(6, "0"))
-
-      # Simulate persistent collision (always return the same reserved code)
-      allow(SecureRandom).to receive(:random_number).and_return(reserved_code)
-
-      # Should fail after retries
-      expect {
-        Hub.generate_invite_code
-      }.to raise_error(/Failed to generate unique invite code/)
     end
   end
 
@@ -267,6 +197,16 @@ RSpec.describe Hub, type: :model do
     it "trial_expired? returns false for premium plan" do
       hub = create(:hub, plan: :enterprise)
       expect(hub.trial_expired?).to be false
+    end
+
+    it "trial_deletion_due_at is the end of the grace period after an expired trial" do
+      hub = create(:hub, plan: :free, trial_started_at: 2.days.ago, trial_ends_at: 1.day.ago)
+      expect(hub.trial_deletion_due_at).to eq(hub.trial_ends_at + Hub.trial_deletion_grace_period)
+    end
+
+    it "trial_deletion_due_at is nil while the trial is active" do
+      hub = create(:hub, plan: :free, trial_started_at: 1.day.ago, trial_ends_at: 1.day.from_now)
+      expect(hub.trial_deletion_due_at).to be_nil
     end
   end
 
@@ -801,11 +741,68 @@ RSpec.describe Hub, type: :model do
     end
   end
 
-  describe "#location_gate_enabled?" do
-    it "is true only when the LOCATION_GATE feature is on" do
-      expect(create(:hub, allowed_features: {"LOCATION_GATE" => true}).location_gate_enabled?).to be(true)
-      expect(create(:hub, allowed_features: {"LOCATION_GATE" => false}).location_gate_enabled?).to be(false)
-      expect(create(:hub, allowed_features: {}).location_gate_enabled?).to be(false)
+  describe "tuning" do
+    it "accepts known keys with boolean values" do
+      expect(build(:hub, tuning: {"recency_first" => true, "election_guardrails" => false, "required_context" => ["location"]})).to be_valid
+    end
+
+    it "rejects an unknown key" do
+      hub = build(:hub, tuning: {"recency" => true})
+      expect(hub).not_to be_valid
+      expect(hub.errors.full_messages).to include(I18n.t(:error_hub_unknown_tuning_key, key: "recency"))
+    end
+
+    it "rejects a value that is not a boolean" do
+      hub = build(:hub, tuning: {"recency_first" => "yes"})
+      expect(hub).not_to be_valid
+      expect(hub.errors.full_messages).to include(I18n.t(:error_hub_invalid_tuning_value, key: "recency_first"))
+    end
+
+    it "rejects a required context that is not a list of note types" do
+      expect(build(:hub, tuning: {"required_context" => ["age"]})).not_to be_valid
+      expect(build(:hub, tuning: {"required_context" => "location"})).not_to be_valid
+    end
+
+    it "accepts a recency window from 1 to 3650 days, or none" do
+      [1, 3650, nil].each { |days| expect(build(:hub, tuning: {"recency_window_days" => days})).to be_valid }
+      [0, 3651, "30", 30.5].each { |days| expect(build(:hub, tuning: {"recency_window_days" => days})).not_to be_valid }
+    end
+
+    it "accepts a maximum content age from 1 to 3650 days, or none" do
+      [1, 3650, nil].each { |days| expect(build(:hub, tuning: {"max_content_age_days" => days})).to be_valid }
+      [0, 3651, "730"].each { |days| expect(build(:hub, tuning: {"max_content_age_days" => days})).not_to be_valid }
+    end
+
+    it "rejects a maximum content age shorter than the recency window" do
+      expect(build(:hub, tuning: {"recency_window_days" => 90, "max_content_age_days" => 90})).to be_valid
+      hub = build(:hub, tuning: {"recency_window_days" => 90, "max_content_age_days" => 30})
+      expect(hub).not_to be_valid
+      expect(hub.errors.full_messages).to include(I18n.t(:error_hub_tuning_max_age_below_window))
+    end
+
+    it "accepts only a known answer length" do
+      %w[short long].each { |length| expect(build(:hub, tuning: {"answer_length" => length})).to be_valid }
+      [nil, "medium", "detailed", 1].each { |length| expect(build(:hub, tuning: {"answer_length" => length})).not_to be_valid }
+      hub = build(:hub, tuning: {"answer_length" => "detailed"})
+      hub.valid?
+      expect(hub.errors.full_messages).to include(I18n.t(:error_hub_invalid_tuning_answer_length, lengths: "short, long"))
+    end
+  end
+
+  describe "#knowledge_tuning" do
+    it "sends every key, off unless set" do
+      hub = build(:hub, tuning: {"election_guardrails" => true})
+      expect(hub.knowledge_tuning).to eq({"recency_first" => false, "election_guardrails" => true, "required_context" => [], "recency_window_days" => nil, "max_content_age_days" => nil, "answer_length" => "long"})
+    end
+
+    it "sends the answer length the hub chose" do
+      expect(build(:hub, tuning: {"answer_length" => "short"}).knowledge_tuning["answer_length"]).to eq("short")
+    end
+
+    it "reads values set with symbol keys, as the console does" do
+      hub = build(:hub, tuning: {required_context: ["location"]})
+      expect(hub).to be_valid
+      expect(hub.knowledge_tuning["required_context"]).to eq(["location"])
     end
   end
 

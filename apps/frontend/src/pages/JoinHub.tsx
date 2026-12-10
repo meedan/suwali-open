@@ -25,16 +25,6 @@ import styles from '@pages/JoinHub.module.css';
 const CREATE_NEW = 'new';
 
 const messages = defineMessages({
-  membersCount: {
-    id: 'global.hubMembersCount',
-    defaultMessage: '{count, plural, one {1 member} other {# members}}',
-    description: 'Member count for a hub in the join hub list',
-  },
-  createdBy: {
-    id: 'global.hubCreatedBy',
-    defaultMessage: 'created {date} by {email}',
-    description: 'Hub creation info shown under hub name in join hub list',
-  },
   somethingWentWrong: {
     id: 'global.somethingWentWrong',
     defaultMessage: 'Something went wrong. Please try again.',
@@ -213,7 +203,6 @@ const JoinHub = () => {
       <div className={styles.options}>
         {hubs.map((hub) => {
           const createdDate = intl.formatDate(hub.created_at, { month: 'long', year: 'numeric' });
-          const description = `${intl.formatMessage(messages.membersCount, { count: hub.users_count })}, ${intl.formatMessage(messages.createdBy, { date: createdDate, email: hub.admin_email })}`;
 
           return (
             <RadioButton
@@ -226,7 +215,14 @@ const JoinHub = () => {
               label={
                 <>
                   {hub.name}
-                  <span className={styles.hubDescription}>{description}</span>
+                  <span className={styles.hubDescription}>
+                    <FormattedMessage
+                      id="global.hubMembersAndCreator"
+                      defaultMessage="{count, plural, one {1 member, created {date} by {email}} other {# members, created {date} by {email}}}"
+                      description="Shown under a hub’s name in the list of hubs to join: how many members it has, the month it was created and its admin’s email"
+                      values={{ count: hub.users_count, date: createdDate, email: hub.admin_email }}
+                    />
+                  </span>
                 </>
               }
               size="large"

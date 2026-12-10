@@ -34,6 +34,37 @@ RSpec.describe Topicable do
     end
   end
 
+  describe ".tagged" do
+    let(:hub) { create(:hub) }
+    let(:climate) { hub.topics.create!(name: "Climate") }
+
+    it "returns the items that have any topic, each once, for every type of item" do
+      document = create(:document, source: create(:source, hub: hub))
+      document.topic_items.create!(topic: climate)
+      document.topic_items.create!(topic: hub.topics.create!(name: "Elections"))
+      notebook = create(:notebook, hub: hub)
+      notebook.topic_items.create!(topic: climate)
+      contribution = create(:contribution, hub: hub)
+      contribution.topic_items.create!(topic: climate)
+      create(:document, source: document.source)
+      create(:notebook, hub: hub)
+      create(:contribution, hub: hub)
+
+      expect(Document.tagged).to contain_exactly(document)
+      expect(Notebook.tagged).to contain_exactly(notebook)
+      expect(Contribution.tagged).to contain_exactly(contribution)
+    end
+
+    it "does not match another type of item with the same id" do
+      document = create(:document, source: create(:source, hub: hub))
+      notebook = create(:notebook, hub: hub, id: document.id)
+      notebook.topic_items.create!(topic: climate)
+
+      expect(Document.tagged).not_to include(document)
+      expect(Notebook.tagged).to include(notebook)
+    end
+  end
+
   describe ".untagged" do
     it "returns the items that have no topics, whatever their type" do
       hub = create(:hub)

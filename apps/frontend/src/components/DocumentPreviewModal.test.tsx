@@ -1,4 +1,4 @@
-import { Toast as ToastPrimitive } from 'radix-ui';
+import { Toast as ToastPrimitive, Tooltip as TooltipPrimitive } from 'radix-ui';
 import { useEffect } from 'react';
 import { IntlProvider } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,9 +14,10 @@ import MarkdownEditor from '@components/MarkdownEditor';
 import DocumentPreviewModal from './DocumentPreviewModal';
 
 vi.mock('./PreviewModalBase', () => ({
-  default: ({ title, details, content }: { title: React.ReactNode; details: React.ReactNode; content: React.ReactNode }) => (
+  default: ({ title, topDetails, details, content }: { title: React.ReactNode; topDetails: React.ReactNode; details: React.ReactNode; content: React.ReactNode }) => (
     <div>
       <h1>{title}</h1>
+      <div>{topDetails}</div>
       <div data-testid="details">{details}</div>
       <div data-testid="content">{content}</div>
     </div>
@@ -33,6 +34,7 @@ const baseDocument: Document = {
   document_size: '1 KB',
   document_type: 'md',
   external_url: '',
+  public_url: null,
   file_url: null,
   title: 'notes.md',
   summary: null,
@@ -53,7 +55,9 @@ const withProviders = (ui: React.ReactNode) => (
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <ToastPrimitive.Provider>
         <ToastProvider>
-          {ui}
+          <TooltipPrimitive.Provider>
+            {ui}
+          </TooltipPrimitive.Provider>
         </ToastProvider>
       </ToastPrimitive.Provider>
     </QueryClientProvider>
@@ -82,6 +86,20 @@ describe('DocumentPreviewModal', () => {
     expect(screen.queryByText('Summary of A')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(await within(screen.getByTestId('details')).findByTestId('markdown-editor')).toHaveTextContent('Summary of B');
+  });
+
+  it('links to the public URL of the document, not its external URL', () => {
+    render(withProviders(
+      <DocumentPreviewModal
+        document={{ ...baseDocument, external_url: 'https://drive.example.com/file', public_url: 'https://example.com/a' }}
+        open={true}
+        onOpenChange={vi.fn()}
+        onSavePublicUrl={vi.fn()}
+      />
+    ));
+
+    expect(screen.getByRole('link', { name: 'https://example.com/a' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'https://drive.example.com/file' })).not.toBeInTheDocument();
   });
 
   it('shows when the document was published, next to when it was modified, when it has a published date', () => {

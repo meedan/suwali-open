@@ -7,17 +7,19 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.core.circuit import LLMCircuitBreaker
-from app.core.config import Config
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import create_chat_model
 from app.core.output_parsing import (
     ainvoke_with_empty_content_retry,
     repair_garbled_json,
     strict_format_instructions,
     strip_reasoning,
 )
+from app.core.settings import Settings, current_settings
 from app.services.router.classifier import (
     LLMClassificationOutput,
     QueryClassifier,
+    election_clauses,
+    election_steps,
     is_degenerate_llm_classification,
     location_verdict_pending,
 )
@@ -32,7 +34,6 @@ from app.services.router.models import (
 )
 from app.services.router.prompts import (
     DECOMPOSITION_GUIDELINES,
-    ELECTION_RESULTS_DETECTION,
     INTENT_CLASSIFICATION,
     LOCATION_ONLY_REPLY,
     METAQUESTION,
@@ -42,7 +43,6 @@ from app.services.router.prompts import (
     SYNTHESIS_DETECTION,
     TEMPORAL_CLASSIFICATION,
     USER_LOCATION_DEPENDENCE,
-    VOTE_RECOMMENDATION_DETECTION,
     WHEN_TO_DECOMPOSE,
 )
 
@@ -111,15 +111,7 @@ You have thirteen jobs:
         + METAQUESTION
         + """
 
-"""
-        + VOTE_RECOMMENDATION_DETECTION
-        + """
-
-"""
-        + ELECTION_RESULTS_DETECTION
-        + """
-
-"""
+{election_steps}"""
         + USER_LOCATION_DEPENDENCE
         + """
 
@@ -150,7 +142,7 @@ ALWAYS set `decomposition.should_decompose` (bool), `decomposition.sub_queries` 
 
 ## No-op branches (MUST be used when any of these hold)
 
-If `classification.is_question` is false, OR `classification.is_speak_to_person` is true, OR `classification.is_purchase_subscribe` is true, OR `classification.is_role_description` is true, OR `classification.is_metaquestion` is true, OR `classification.is_vote_recommendation` is true, OR `classification.election_question_kind` is "vote_outcome", OR `classification.is_synthesis` is true, you MUST set:
+If `classification.is_question` is false, OR `classification.is_speak_to_person` is true, OR `classification.is_purchase_subscribe` is true, OR `classification.is_role_description` is true, OR `classification.is_metaquestion` is true{election_decomposition_noop_clause}, OR `classification.is_synthesis` is true, you MUST set:
 ```
 decomposition = {{
   "should_decompose": false,
@@ -191,10 +183,9 @@ Provisional detected language (statistical guess, may be wrong): {language}
 """
     )
 
-    def __init__(self) -> None:
-        self.config = Config()
-        self.llm_config = LLMConfig()
-        self._classifier = QueryClassifier()
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or current_settings()
+        self._classifier = QueryClassifier(self.settings)
 
     def is_non_question(self, query: str) -> bool:
         return self._classifier.is_non_question(query)
@@ -258,10 +249,10 @@ Provisional detected language (statistical guess, may be wrong): {language}
         output_format = strict_format_instructions(parser)
 
         model = create_chat_model(
-            self.llm_config.llm_classifier_decomposer,
-            self.llm_config,
-            timeout_seconds=self.llm_config.llm_router_timeout_seconds,
-            max_retries=self.llm_config.llm_router_max_retries,
+            self.settings.llm.llm_classifier_decomposer,
+            self.settings.llm,
+            timeout_seconds=self.settings.llm.llm_router_timeout_seconds,
+            max_retries=self.settings.llm.llm_router_max_retries,
             # routing degrades gracefully to the internal kb route; a bedrock retry would only add tail latency
             bedrock_fallback=False,
         )
@@ -287,6 +278,8 @@ Provisional detected language (statistical guess, may be wrong): {language}
             "today": date.today().isoformat(),
             "hub_id": context.hub_id,
             "language": context.detected_language or "unknown",
+            "election_steps": election_steps(context),
+            **election_clauses(context),
             "output_format": output_format,
         }
 
@@ -330,7 +323,9 @@ Provisional detected language (statistical guess, may be wrong): {language}
             # unreachable: the loop either assigned result or returned the empty-content fallback
             raise RuntimeError("Unified classifier-decomposer retry loop ended without a result")
 
-        classification = QueryClassifier.build_result_from_llm(query, result.classification)
+        classification = QueryClassifier.build_result_from_llm(
+            query, result.classification, election_guardrails=context.hub_tuning.election_guardrails
+        )
         decomposition = self._build_decomposition_result(query, result, classification)
 
         return classification, decomposition
@@ -351,6 +346,6 @@ Provisional detected language (statistical guess, may be wrong): {language}
         return QueryDecomposer.build_result_from_llm(
             query,
             result.decomposition,
-            enabled=self.config.router_enable_decomposition,
-            max_subqueries=self.config.router_decomposition_max_subqueries,
+            enabled=self.settings.hub.router_enable_decomposition,
+            max_subqueries=self.settings.hub.router_decomposition_max_subqueries,
         )

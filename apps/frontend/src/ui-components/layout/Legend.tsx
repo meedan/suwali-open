@@ -4,7 +4,8 @@ import styles from './Legend.module.css';
 
 export type LegendItem = {
   key: string;
-  color: string;
+  // Without one, the label carries its own key, such as a shading scale
+  color?: string;
   label: React.ReactNode;
 };
 
@@ -18,7 +19,7 @@ const Legend = ({ items, className }: { items: LegendItem[], className?: string 
   <div className={clsx(styles.legend, className)}>
     {items.map(({ key, color, label }) => (
       <span className={styles.legendItem} key={key}>
-        <LegendDot color={color} />
+        {color && <LegendDot color={color} />}
         {label}
       </span>
     ))}

@@ -196,22 +196,19 @@ RSpec.describe KnowledgeService do
       stub_request(:post, "#{base_url}/chat/").to_return(status: 200, body: job_response.to_json)
 
       described_class.chat(hub_id, message_id, message)
-      described_class.chat(hub_id, message_id, message, [], {}, nil, [], [])
+      described_class.chat(hub_id, message_id, message, [], {}, [], [])
 
       expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| !JSON.parse(req.body).key?("conversation_context") }.once
       expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| JSON.parse(req.body)["conversation_context"] == [] }.once
     end
 
-    it "sends the location gate flag only when given" do
+    it "sends the hub tuning" do
       stub_request(:post, "#{base_url}/chat/").to_return(status: 200, body: job_response.to_json)
+      tuning = {"recency_first" => true, "election_guardrails" => false, "required_context" => ["location"]}
 
-      described_class.chat(hub_id, message_id, message)
-      described_class.chat(hub_id, message_id, message, [], {}, nil, [], [], false)
-      described_class.chat(hub_id, message_id, message, [], {}, nil, [], [], true)
+      described_class.chat(hub_id, message_id, message, [], {}, [], nil, tuning)
 
-      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| !JSON.parse(req.body).key?("location_gate_enabled") }.once
-      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| JSON.parse(req.body)["location_gate_enabled"] == false }.once
-      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| JSON.parse(req.body)["location_gate_enabled"] == true }.once
+      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| JSON.parse(req.body)["hub_tuning"] == tuning }
     end
 
     it "raises on failure" do
@@ -221,6 +218,53 @@ RSpec.describe KnowledgeService do
       expect {
         described_class.chat(hub_id, message_id, message)
       }.to raise_error(KnowledgeService::Error, /failed/)
+    end
+  end
+
+  describe ".chat_preview" do
+    it "returns the answer from the response" do
+      stub_request(:post, "#{base_url}/chat/").to_return(status: 200, body: {answer: "An answer."}.to_json)
+
+      result = described_class.chat_preview(hub_id, message)
+
+      expect(result["answer"]).to eq("An answer.")
+    end
+
+    it "asks for a synchronous answer, with no callback_url" do
+      stub_request(:post, "#{base_url}/chat/").to_return(status: 200, body: {answer: "An answer."}.to_json)
+
+      described_class.chat_preview(hub_id, message)
+
+      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| !JSON.parse(req.body).key?("callback_url") }
+    end
+
+    it "sends message_id 0 and no conversation context" do
+      stub_request(:post, "#{base_url}/chat/").to_return(status: 200, body: {answer: "An answer."}.to_json)
+
+      described_class.chat_preview(hub_id, message)
+
+      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| JSON.parse(req.body)["message_id"] == 0 }
+      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| !JSON.parse(req.body).key?("conversation_context") }
+    end
+
+    it "sends the hub tuning" do
+      stub_request(:post, "#{base_url}/chat/").to_return(status: 200, body: {answer: "An answer."}.to_json)
+      tuning = {"recency_first" => true}
+
+      described_class.chat_preview(hub_id, message, {}, tuning)
+
+      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| JSON.parse(req.body)["hub_tuning"] == tuning }
+    end
+
+    it "sends the personalization only when given" do
+      stub_request(:post, "#{base_url}/chat/").to_return(status: 200, body: {answer: "An answer."}.to_json)
+      personalization = {"hub_name" => "Hub", "tone" => "journalist"}
+
+      described_class.chat_preview(hub_id, message)
+      described_class.chat_preview(hub_id, message, personalization)
+
+      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| !JSON.parse(req.body).key?("personalization") }.once
+      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| JSON.parse(req.body)["personalization"] == personalization }.once
     end
   end
 

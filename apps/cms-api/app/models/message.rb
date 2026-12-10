@@ -111,6 +111,8 @@ class Message < ApplicationRecord
   scope :in_deleted_conversations, -> { where(conversation: Conversation.deleted) }
   scope :in_live_conversations, -> { where(conversation: Conversation.not_deleted) }
   scope :readable_by, ->(user) { where(conversation: Conversation.readable_by(user)) }
+  # Same test for "external" as the bot-reply scopes below: only messages from a messaging platform carry an id
+  scope :from_end_users, -> { incoming.where.not(external_id: nil) }
   scope :external_with_bot_reply, -> {
     joins("INNER JOIN messages bot_reply ON bot_reply.reply_to_id = messages.id")
       .where.not(external_id: nil)
@@ -317,7 +319,7 @@ class Message < ApplicationRecord
     topic_names = I18n.with_locale(conversation.language) { topics.map(&:name).to_sentence }
     items = message_data_source_items.to_a
     titles = items.map(&:item_title)
-    content = Message.notification_content_summary(titles, items.first&.item&.external_url, conversation.language)
+    content = Message.notification_content_summary(titles, items.first&.item&.public_url, conversation.language)
     # The approved template body is the same i18n string (see WhatsappTemplateCreationWorker), so we
     # can measure the exact resolved length. If an unusually long URL would push it past the limit
     # (failing the send), drop the URL - the capped title always fits, and the item stays one tap

@@ -187,7 +187,7 @@ module Api
       when "me"
         collection.where(participant: current_user)
       when "audience"
-        collection.where.not(platform: "internal")
+        collection.not_internal
       when "team"
         collection.where(platform: "internal").where("conversations.messages_count > 0")
       end

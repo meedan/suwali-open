@@ -126,7 +126,7 @@ def _run_sync(coro: Coroutine[Any, Any, T]) -> T:
     except RuntimeError:
         return asyncio.run(coro)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        # copy the context so the helper's log lines keep the caller's debug capture and step
+        # copy the context so the helper keeps the caller's current_hub_id, debug capture and step
         return pool.submit(copy_context().run, asyncio.run, coro).result()
 
 

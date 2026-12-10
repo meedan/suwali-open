@@ -2,7 +2,7 @@ import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import * as AdminService from '@services/AdminService';
 
@@ -12,6 +12,11 @@ import DeleteHubModal from './DeleteHubModal';
 
 vi.mock('@services/AdminService', () => ({
   deleteAdminHub: vi.fn(),
+}));
+
+const forgetHub = vi.fn();
+vi.mock('@root/SessionContext', () => ({
+  useSession: () => ({ forgetHub }),
 }));
 
 vi.mock('@ui-components/layout/Modal', () => ({
@@ -27,6 +32,7 @@ vi.mock('@ui-components/layout/Modal', () => ({
 
 vi.mock('@ui-components/layout/Toast', () => ({
   Toast: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  ToastNotification: () => null,
 }));
 
 vi.mock('@ui-components/layout/Icon', () => ({
@@ -83,5 +89,12 @@ describe('DeleteHubModal', () => {
     renderModal();
     fireEvent.click(screen.getByRole('button', { name: 'Yes, delete hub' }));
     expect(AdminService.deleteAdminHub).toHaveBeenCalledWith(42);
+  });
+
+  it('forgets the deleted hub so the session stops returning to it', async () => {
+    vi.mocked(AdminService.deleteAdminHub).mockResolvedValue(undefined);
+    renderModal();
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete hub' }));
+    await waitFor(() => expect(forgetHub).toHaveBeenCalledWith(42));
   });
 });

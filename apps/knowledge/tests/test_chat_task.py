@@ -11,6 +11,7 @@ from app.models.chat import (
     ContextNote,
     DurationKey,
     ErrorType,
+    HubTuning,
     Metadata,
     RemoveContextNote,
 )
@@ -348,46 +349,27 @@ async def test_process_chat_with_history_and_personalization(
 @patch("app.tasks.chat.publish_metric")
 @patch("app.tasks.chat.send_chat_status_sync")
 @patch("app.tasks.chat.RAGRouter")
-async def test_process_chat_passes_recency_first_enabled(
+@pytest.mark.parametrize(
+    ("hub_tuning", "expected"),
+    [
+        (
+            {"recency_first": True, "required_context": ["location"]},
+            HubTuning(recency_first=True, required_context=["location"]),
+        ),
+        ({"recency_first": True, "recency_window_days": None}, HubTuning(recency_first=True, recency_window_days=30)),
+        ({"answer_length": "short"}, HubTuning(answer_length="short")),
+        (None, HubTuning()),
+    ],
+)
+async def test_process_chat_passes_hub_tuning(
     mock_router_class: MagicMock,
     mock_send_status_sync: MagicMock,
     mock_publish_metric: MagicMock,
     mock_queue_class: MagicMock,
     mock_get_redis: MagicMock,
     mock_config: MagicMock,
-) -> None:
-    mock_router_class.return_value.route = AsyncMock(
-        return_value=ChatResponse(answer="Recent answer", metadata=Metadata())
-    )
-    mock_config.return_value.rq_retry_max = 3
-
-    await process_chat(
-        hub_id=1,
-        message_id=3,
-        message="What's new?",
-        callback_url="http://example.com/callback",
-        recency_first_enabled=True,
-    )
-
-    chat_request = mock_router_class.return_value.route.call_args[0][0]
-    assert chat_request.recency_first_enabled is True
-
-
-@patch("app.services.callback_service.Config")
-@patch("app.services.callback_service.get_redis_client")
-@patch("app.services.callback_service.Queue")
-@patch("app.tasks.chat.publish_metric")
-@patch("app.tasks.chat.send_chat_status_sync")
-@patch("app.tasks.chat.RAGRouter")
-@pytest.mark.parametrize("location_gate_enabled", [True, False, None])
-async def test_process_chat_passes_location_gate_enabled(
-    mock_router_class: MagicMock,
-    mock_send_status_sync: MagicMock,
-    mock_publish_metric: MagicMock,
-    mock_queue_class: MagicMock,
-    mock_get_redis: MagicMock,
-    mock_config: MagicMock,
-    location_gate_enabled: bool | None,
+    hub_tuning: dict[str, Any] | None,
+    expected: HubTuning,
 ) -> None:
     mock_router_class.return_value.route = AsyncMock(return_value=ChatResponse(answer="Answer", metadata=Metadata()))
     mock_config.return_value.rq_retry_max = 3
@@ -397,12 +379,11 @@ async def test_process_chat_passes_location_gate_enabled(
         message_id=3,
         message="When are the elections?",
         callback_url="http://example.com/callback",
-        conversation_context=[],
-        location_gate_enabled=location_gate_enabled,
+        hub_tuning=hub_tuning,
     )
 
     chat_request = mock_router_class.return_value.route.call_args[0][0]
-    assert chat_request.location_gate_enabled is location_gate_enabled
+    assert chat_request.hub_tuning == expected
 
 
 @patch("app.services.callback_service.Config")
@@ -578,7 +559,7 @@ async def test_process_chat_includes_context_updates_in_complete_callback(
 
     assert _enqueued_body(mock_queue_class)["payload"]["context_updates"] == [
         {"op": "remove", "id": "1"},
-        {"op": "add", "text": "Lives in Lagos"},
+        {"op": "add", "type": "location", "text": "Lives in Lagos"},
     ]
 
 

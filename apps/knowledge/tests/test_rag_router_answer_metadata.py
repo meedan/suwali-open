@@ -40,11 +40,9 @@ def _mock_config() -> MagicMock:
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.errors")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.services.router.rag_router.load_settings")
 @pytest.mark.asyncio
 async def test_router_surfaces_answer_model_from_internal_kb(
-    mock_llm_config: MagicMock,
     mock_config: MagicMock,
     mock_classifier_cls: MagicMock,
     mock_errors: MagicMock,
@@ -54,7 +52,7 @@ async def test_router_surfaces_answer_model_from_internal_kb(
 ) -> None:
     from app.services.router.rag_router import RAGRouter
 
-    mock_config.return_value = _mock_config()
+    mock_config.return_value.hub = _mock_config()
     mock_language.detect = AsyncMock(return_value=("en", 0.99))
     mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
     mock_language.detect_from_history = AsyncMock(return_value=(None, 0.0))
@@ -111,11 +109,9 @@ async def test_router_surfaces_answer_model_from_internal_kb(
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.errors")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.services.router.rag_router.load_settings")
 @pytest.mark.asyncio
 async def test_router_surfaces_bedrock_fallback_from_internal_kb(
-    mock_llm_config: MagicMock,
     mock_config: MagicMock,
     mock_classifier_cls: MagicMock,
     mock_errors: MagicMock,
@@ -125,7 +121,7 @@ async def test_router_surfaces_bedrock_fallback_from_internal_kb(
 ) -> None:
     from app.services.router.rag_router import RAGRouter
 
-    mock_config.return_value = _mock_config()
+    mock_config.return_value.hub = _mock_config()
     mock_language.detect = AsyncMock(return_value=("en", 0.99))
     mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
     mock_language.detect_from_history = AsyncMock(return_value=(None, 0.0))
@@ -201,11 +197,9 @@ def test_fallback_metadata_keeps_answerable_and_strips_evidence() -> None:
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.errors")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.services.router.rag_router.load_settings")
 @pytest.mark.asyncio
 async def test_router_no_answer_response_is_answerable(
-    mock_llm_config: MagicMock,
     mock_config: MagicMock,
     mock_classifier_cls: MagicMock,
     mock_errors: MagicMock,
@@ -215,7 +209,7 @@ async def test_router_no_answer_response_is_answerable(
 ) -> None:
     from app.services.router.rag_router import RAGRouter
 
-    mock_config.return_value = _mock_config()
+    mock_config.return_value.hub = _mock_config()
     mock_language.detect = AsyncMock(return_value=("en", 0.99))
     mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
     mock_language.detect_from_history = AsyncMock(return_value=(None, 0.0))
@@ -272,11 +266,9 @@ async def test_router_no_answer_response_is_answerable(
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.errors")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.services.router.rag_router.load_settings")
 @pytest.mark.asyncio
 async def test_router_infrastructure_failure_keeps_error_type_and_is_not_answerable(
-    mock_llm_config: MagicMock,
     mock_config: MagicMock,
     mock_classifier_cls: MagicMock,
     mock_errors: MagicMock,
@@ -290,7 +282,7 @@ async def test_router_infrastructure_failure_keeps_error_type_and_is_not_answera
     """
     from app.services.router.rag_router import RAGRouter
 
-    mock_config.return_value = _mock_config()
+    mock_config.return_value.hub = _mock_config()
     mock_language.detect = AsyncMock(return_value=("en", 0.99))
     mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
     mock_language.detect_from_history = AsyncMock(return_value=(None, 0.0))
@@ -345,11 +337,9 @@ async def test_router_infrastructure_failure_keeps_error_type_and_is_not_answera
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.errors")
 @patch("app.services.router.rag_router.QueryClassifier")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.services.router.rag_router.load_settings")
 @pytest.mark.asyncio
 async def test_router_handler_crash_without_error_type_is_internal_error(
-    mock_llm_config: MagicMock,
     mock_config: MagicMock,
     mock_classifier_cls: MagicMock,
     mock_errors: MagicMock,
@@ -363,7 +353,7 @@ async def test_router_handler_crash_without_error_type_is_internal_error(
     """
     from app.services.router.rag_router import RAGRouter
 
-    mock_config.return_value = _mock_config()
+    mock_config.return_value.hub = _mock_config()
     mock_language.detect = AsyncMock(return_value=("en", 0.99))
     mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
     mock_language.detect_from_history = AsyncMock(return_value=(None, 0.0))

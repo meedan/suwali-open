@@ -6,8 +6,7 @@ import Icon from '@ui-components/layout/Icon';
 import ExternalResourcesFooter from './ExternalResourcesFooter';
 import personalizationStyles from './Personalization.module.css';
 import styles from './PersonalizationOverview.module.css';
-import type { PersonalizationSection } from './personalizationSections';
-import { availablePersonalizationSections, personalizationGroupMessages } from './personalizationSections';
+import { availablePersonalizationSections, PERSONALIZATION_GROUPS, personalizationGroupMessages } from './personalizationSections';
 import SectionStatus from './SectionStatus';
 import { usePersonalizationHub } from './usePersonalizationHub';
 import { usePersonalizationProgress } from './usePersonalizationProgress';
@@ -16,8 +15,6 @@ type PersonalizationOverviewProps = {
   onSelect: (slug: string) => void;
   onAddResource: () => void;
 };
-
-const GROUPS: PersonalizationSection['group'][] = ['identity', 'behavior', 'resources'];
 
 // Every setting at a glance, and the way to each one. Resources count as set up once there is one.
 const PersonalizationOverview = ({ onSelect, onAddResource }: PersonalizationOverviewProps) => {
@@ -29,12 +26,12 @@ const PersonalizationOverview = ({ onSelect, onAddResource }: PersonalizationOve
     <div className={personalizationStyles.personalizationCard}>
       <FormattedMessage
         id="global.personalizationProgress"
-        defaultMessage="{setUp, number} of {total, plural, one {# personalization} other {# personalizations}} set up"
+        defaultMessage="{total, plural, one {{setUp, number} of # personalization set up} other {{setUp, number} of # personalizations set up}}"
         description="Progress through setting up the chatbot’s personalization. Example: 3 of 4 settings set up"
         tagName="h2"
         values={{ setUp, total }}
       />
-      {GROUPS.map(group => {
+      {PERSONALIZATION_GROUPS.map(group => {
         const groupSections = sections.filter(section => section.group === group);
 
         if (groupSections.length === 0) return null;

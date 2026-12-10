@@ -15,7 +15,7 @@ from loguru import logger
 from neo4j import Driver
 from neo4j_graphrag.types import RetrieverResult
 
-from app.models.chat import ChatRequest, Metadata
+from app.models.chat import ChatRequest, HubTuning, Metadata
 from app.models.temporal import TemporalContext, TemporalType
 from app.services.dual_retriever import DualRetriever, RecencyFirstRetriever
 from app.services.neo4j_client import Neo4jClient
@@ -62,12 +62,12 @@ def _make_retriever(
         message_id=message_id,
         message=_SEARCH_QUERY,
         history=[],
+        hub_tuning=HubTuning(recency_first=recency_first_enabled),
     )
     return Retriever(
         chat=chat,
         enable_rephrasing=False,
         enable_hyde=False,
-        recency_first_enabled=recency_first_enabled,
         temporal_context=temporal_context,
     )
 

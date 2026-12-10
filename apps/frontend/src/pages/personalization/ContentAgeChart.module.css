@@ -1,0 +1,77 @@
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+
+  figcaption {
+    font: var(--font-14-semibold);
+  }
+
+  /* Recharts renders the bars as SVG; only the tooltip text needs sizing */
+  p {
+    font: var(--font-12-regular);
+  }
+}
+
+.band {
+  display: block;
+  margin-block-start: -8px;
+}
+
+/* The month or year labels, under the band so the bars and the band read as one timeline; physical offsets, as the
+   chart is never mirrored */
+
+.axis {
+  block-size: 16px;
+  color: var(--text-color-secondary);
+  font: var(--font-12-regular);
+  position: relative;
+
+  span {
+    position: absolute;
+    white-space: nowrap;
+  }
+}
+
+/* An age a handle is set to, at the bar edge its box starts from */
+.axisMark {
+  background-color: var(--color-purple-67);
+  border-radius: var(--border-radius-4);
+  color: var(--color-white-100);
+  font: var(--font-12-semibold);
+  margin-block-start: -2px;
+  padding: 2px;
+}
+
+.start {
+  transform: none;
+}
+
+.center {
+  transform: translateX(-50%);
+}
+
+.end {
+  transform: translateX(-100%);
+}
+
+.bandKey {
+  align-items: center;
+  color: var(--text-color-secondary);
+  display: flex;
+  font: var(--font-12-regular);
+  gap: 4px;
+}
+
+.bandSwatch {
+  background: linear-gradient(to right, var(--color-green-4), var(--color-green-33));
+  block-size: 8px;
+  border-radius: var(--border-radius-4);
+  inline-size: 40px;
+}
+
+.legend {
+  justify-content: space-between;
+}
+

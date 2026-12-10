@@ -9,9 +9,11 @@ class HubMembership < ApplicationRecord
 
   validates :user_id, uniqueness: {scope: :hub_id}
 
+  # Set by HubInvitation#accept! to skip the welcome email.
+  attr_accessor :joined_via_invitation
+
   before_validation :set_admin_for_first_member, on: :create
   after_commit :create_default_data, on: :create
-  after_commit :refresh_hub_invite_code, on: :destroy
   after_commit :notify_hub_admins, on: :create
   after_commit :notify_new_member, on: :update, if: -> { saved_change_to_approved? && approved? }
 
@@ -50,24 +52,15 @@ class HubMembership < ApplicationRecord
     # Don't re-raise - HubMembership is already committed
   end
 
-  def refresh_hub_invite_code
-    # Skip if hub is being destroyed (frozen) or membership destroyed via cascade
-    return if hub.frozen? || hub.destroyed? || destroyed_by_association
-
-    hub.refresh_invite_code!
-  end
-
   def notify_hub_admins
-    return if admin?
+    return if admin? || approved?
 
-    if approved?
-      HubMailer.join_with_invite_code(hub, user).deliver_later
-    else
-      HubMailer.join_request(hub, user).deliver_later
-    end
+    HubMailer.join_request(hub, user).deliver_later
   end
 
   def notify_new_member
+    return if joined_via_invitation
+
     HubMailer.welcome_new_member(hub, user).deliver_later
   end
 

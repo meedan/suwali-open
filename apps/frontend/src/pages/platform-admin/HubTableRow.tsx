@@ -1,15 +1,11 @@
 import { defineMessages, FormattedDate, FormattedMessage, useIntl } from 'react-intl';
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 
-import { hubPath } from '@helpers/hubPath';
 import { dateFormatOptions, datetimeFormatOptions, formatLimit, formatMaxLimit, getActivityStatus, getDocumentActivityStatus, getEditorsStatus, getStatusTooltip, getTrialStatus, utcDateFormatOptions } from '@helpers/platform-admin';
 
 import type { AdminHub } from '@services/AdminService';
 
-import { useSession } from '@root/SessionContext';
-
-import Button from '@ui-components/input/Button';
-
+import EnterHubButton from './EnterHubButton';
 import adminStyles from './PlatformAdmin.module.css';
 import StatusCell from './StatusCell';
 
@@ -27,8 +23,6 @@ interface HubTableRowProps {
 
 const HubTableRow = ({ hub }: HubTableRowProps) => {
   const intl = useIntl();
-  const session = useSession();
-  const navigate = useNavigate();
   const unlimitedLabel = intl.formatMessage(messages.unrestricted);
   const trialStatus = getTrialStatus(hub.trial_expired, hub.trial_ends_at);
   const trialTooltip = trialStatus
@@ -43,7 +37,20 @@ const HubTableRow = ({ hub }: HubTableRowProps) => {
 
   const suppressExternalData = hub.trial_active && hub.plan !== 'free_unrestricted';
   const editorsStatus = getEditorsStatus(hub.unapproved_editors_count, hub.unconfirmed_editors_count);
-  const editorsTooltip = <FormattedMessage {...getStatusTooltip('editors', editorsStatus)} />;
+  const editorsTooltip = (
+    <>
+      <FormattedMessage {...getStatusTooltip('editors', editorsStatus)} />
+      {hub.expired_invitations_count > 0 && (
+        <FormattedMessage
+          id="admin.hubsTableExpiredInvitations"
+          defaultMessage="{count, plural, one {Nobody accepted # invitation before its link expired} other {Nobody accepted # invitations before their links expired}}"
+          description="Second line of the tooltip on a hub’s users count in the platform-admin hubs table, when emailed invitations to join the hub expired unaccepted"
+          tagName="p"
+          values={{ count: hub.expired_invitations_count }}
+        />
+      )}
+    </>
+  );
 
   const docStatus = getDocumentActivityStatus(hub.last_document_added_at);
   const docTooltip = hub.last_document_added_at
@@ -115,7 +122,14 @@ const HubTableRow = ({ hub }: HubTableRowProps) => {
           : hub.plan}
       </StatusCell>
       <StatusCell status={editorsStatus} tooltip={editorsTooltip}>
-        {hub.users_count}
+        {hub.pending_invitations_count > 0 ? (
+          <FormattedMessage
+            id="admin.hubsTableUsersAndInvited"
+            defaultMessage="{invited, plural, one {{members} · # invited} other {{members} · # invited}}"
+            description="A hub’s users count in the platform-admin hubs table, followed by how many people have a pending invitation to join; {members} is a number"
+            values={{ members: hub.users_count, invited: hub.pending_invitations_count }}
+          />
+        ) : hub.users_count}
       </StatusCell>
       <StatusCell status={!suppressExternalData && hub.active_external_users_count === 0 ? 'pink' : null}>
         {suppressExternalData ? '—' : hub.active_external_users_count.toLocaleString()}
@@ -138,20 +152,7 @@ const HubTableRow = ({ hub }: HubTableRowProps) => {
         <FormattedDate value={hub.created_at} {...dateFormatOptions} />
       </td>
       <td className={adminStyles.enterHub}>
-        <Button
-          label={
-            <FormattedMessage
-              id="admin.enterHub"
-              defaultMessage="Enter hub"
-              description="Button label to enter a hub as a super-admin"
-            />
-          }
-          size="small"
-          onClick={async () => {
-            await session.setCurrentHubId(hub.id);
-            navigate(hubPath('/dashboard', hub.id));
-          }}
-        />
+        <EnterHubButton hubId={hub.id} />
       </td>
     </tr>
   );

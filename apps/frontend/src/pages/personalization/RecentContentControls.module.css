@@ -1,0 +1,158 @@
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block-start: 8px;
+}
+
+/* Two rows, one per handle: the available box spans both, and the preferred box sits in the lower one, inside it */
+.boxes {
+  position: relative;
+}
+
+.notUsed,
+.availableBox,
+.preferredBox {
+  inset-block: 0;
+  position: absolute;
+}
+
+.notUsed {
+  background: repeating-linear-gradient(135deg, var(--background-color-hatch) 0 4px, transparent 4px 8px);
+  border-end-start-radius: var(--border-radius-4);
+  border-start-start-radius: var(--border-radius-4);
+  inset-inline-start: 0;
+}
+
+.availableBox {
+  background-color: var(--color-purple-10);
+  border-radius: var(--border-radius-4);
+  inset-inline-end: 0;
+}
+
+.preferredBox {
+  background-color: var(--color-purple-40);
+  border-radius: var(--border-radius-4);
+  inset-block-start: 50%;
+  inset-inline-end: 0;
+  margin: 2px;
+}
+
+/* Wider than the plot by half a handle each side, and the track inset by as much, so a handle's centre lands on its bar
+   edge at both ends */
+
+.row {
+  block-size: 28px;
+  margin-inline: -8px;
+}
+
+.rowTrack {
+  background: none;
+  block-size: 100%;
+  margin-inline: 8px;
+}
+
+/* The box's edge as the handle, like the dashboard's brush: a bar with grip lines, wider to grab than it looks */
+.grip {
+  background: none;
+  block-size: 28px;
+  border: 0;
+  inline-size: 16px;
+  outline: 0;
+  position: relative;
+
+  &::before,
+  &::after {
+    content: "";
+    inset-inline-start: 50%;
+    position: absolute;
+    transform: translateX(-50%);
+  }
+
+  &::before {
+    background-color: var(--color-purple-67);
+    border-radius: var(--border-radius-2);
+    inline-size: 8px;
+    inset-block: 0;
+  }
+
+  &::after {
+    block-size: 10px;
+    border-inline: 1px solid var(--color-white-100);
+    box-sizing: content-box;
+    inline-size: 2px;
+    inset-block-start: 9px;
+  }
+
+  &:hover {
+    background: none;
+  }
+
+  &:hover::before {
+    opacity: .85;
+  }
+
+  &:focus-visible {
+    outline-offset: 0;
+  }
+}
+
+.boxLabel {
+  align-items: center;
+  background: none;
+  block-size: 28px;
+  border: 0;
+  border-radius: var(--border-radius-2);
+  cursor: help;
+  display: flex;
+  font: var(--font-12-regular);
+  gap: 4px;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+
+  strong {
+    font: var(--font-12-semibold);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-purple-67);
+  }
+}
+
+.availableLabel {
+  color: var(--text-color-primary);
+  inset-block-start: 0;
+}
+
+.preferredLabel {
+  color: var(--text-color-primary);
+  inset-block-start: 28px;
+}
+
+.notUsedLabel {
+  inset-block-start: 0;
+  inset-inline-start: 8px;
+}
+
+/* Past the handle, inside the box it opens */
+.boxLabelInside {
+  margin-inline-start: 16px;
+}
+
+/* Before the handle, when its box is too narrow to hold the label */
+.boxLabelBefore {
+  margin-inline-start: -16px;
+  transform: translateX(-100%);
+}
+
+.rangeDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rangeStats {
+  display: flex;
+  gap: 8px;
+}

@@ -333,8 +333,11 @@ RSpec.describe Conversation, type: :model do
     it "replaces a note with a remove plus an add" do
       conversation.apply_context_updates!([{"op" => "remove", "id" => "n1"}, {"op" => "add", "text" => "Lives in Lagos"}], message)
 
-      expect(conversation.reload.context).to match([hash_including("text" => "Lives in Lagos", "message_id" => message.id)])
-      expect(message.reload.metadata["context_updates"]).to eq([{"op" => "remove", "text" => "Lives in Nairobi"}, {"op" => "add", "text" => "Lives in Lagos"}])
+      expect(conversation.reload.context).to match([hash_including("type" => "location", "text" => "Lives in Lagos", "message_id" => message.id)])
+      expect(message.reload.metadata["context_updates"]).to eq([
+        {"op" => "remove", "type" => "location", "text" => "Lives in Nairobi"},
+        {"op" => "add", "type" => "location", "text" => "Lives in Lagos"}
+      ])
     end
 
     it "keeps the newest message's note even when its callback arrives first" do
@@ -352,10 +355,19 @@ RSpec.describe Conversation, type: :model do
         {"op" => "remove", "id" => "unknown"},
         {"op" => "add", "text" => " "},
         {"op" => "add", "text" => "x" * 201},
-        {"op" => "add", "text" => "lives in nairobi"}
+        {"op" => "add", "text" => "lives in nairobi"},
+        {"op" => "add", "type" => "unknown", "text" => "Is a teacher"}
       ]
 
       expect { conversation.apply_context_updates!(updates, message) }.not_to change { conversation.reload.context }
+    end
+  end
+
+  describe "#context_for_knowledge_service" do
+    it "sends each note's type, a location when it was stored without one" do
+      conversation = create(:conversation, context: [{"id" => "n1", "text" => "Lives in Nairobi", "message_id" => 1}])
+
+      expect(conversation.context_for_knowledge_service).to eq([{"id" => "n1", "type" => "location", "text" => "Lives in Nairobi"}])
     end
   end
 

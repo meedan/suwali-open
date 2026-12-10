@@ -1,7 +1,7 @@
 require "rails_helper"
 
 RSpec.describe EnqueueSourceIngestionsWorker, type: :worker do
-  let!(:hub) { create(:hub, invite_code: "CAT123") }
+  let!(:hub) { create(:hub) }
   let!(:active_source1) { create(:source, hub: hub, active: true) }
   let!(:active_source2) { create(:source, hub: hub, active: true) }
   let!(:inactive_source) { create(:source, hub: hub, active: false) }

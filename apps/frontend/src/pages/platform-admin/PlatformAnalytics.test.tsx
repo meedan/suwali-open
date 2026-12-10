@@ -25,12 +25,15 @@ const mockData = {
     hubs: 5,
     sources: 12,
     conversations: 100,
+    end_user_conversations: 70,
+    internal_conversations: 30,
+    end_user_messages: 400,
+    chatbot_messages: 1000,
+    internal_messages: 50,
     users: 30,
     external_users: 250,
     documents: 80,
     messages: 1500,
-    hubs_all_time: 8,
-    hubs_churned: 3,
   },
   documents_by_sync_status: [],
   messages_by_state: [],
@@ -49,7 +52,7 @@ describe('PlatformAnalytics', () => {
 
     renderWithProviders(<PlatformAnalytics />);
 
-    expect(screen.getByText('Active hub analytics (5)')).toBeInTheDocument();
+    expect(screen.getByText('Active hubs today (5)')).toBeInTheDocument();
   });
 
   it('renders all stat card labels', () => {
@@ -64,6 +67,22 @@ describe('PlatformAnalytics', () => {
     expect(screen.getByText('Avg. answer time')).toBeInTheDocument();
     expect(screen.getByText('Sources')).toBeInTheDocument();
     expect(screen.getByText('Documents')).toBeInTheDocument();
+  });
+
+  it('shows the counts in order, end-users first', () => {
+    vi.mocked(useQuery).mockReturnValue({ data: mockData, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>);
+
+    renderWithProviders(<PlatformAnalytics />);
+
+    expect(screen.getAllByRole('term').map(term => term.textContent)).toEqual(['Avg. answer time', 'End-users', 'Users', 'Conversations', 'Messages', 'Sources', 'Documents']);
+  });
+
+  it('splits conversations and messages into those with end-users and internal ones', () => {
+    vi.mocked(useQuery).mockReturnValue({ data: mockData, isPending: false, error: null, status: 'success' } as UseQueryResult<unknown, unknown>);
+
+    renderWithProviders(<PlatformAnalytics />);
+
+    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['70 with end-users', '30 internal', '400 from end-users', '1,000 from the chatbot', '50 internal']);
   });
 
   it('renders count values from global_counts', () => {

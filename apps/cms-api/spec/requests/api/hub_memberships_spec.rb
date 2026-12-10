@@ -5,8 +5,8 @@ RSpec.describe "Hub Memberships API", type: :request do
   let!(:other_user) { create(:user, email: Faker::Internet.email) }
   let!(:third_user) { create(:user, email: Faker::Internet.email) }
   let(:headers) { auth_headers_for(user) }
-  let!(:hub) { create(:hub, users: [user, other_user], invite_code: "HUBMEM") }
-  let!(:other_hub) { create(:hub, users: [third_user], invite_code: "OTHRHB") }
+  let!(:hub) { create(:hub, users: [user, other_user]) }
+  let!(:other_hub) { create(:hub, users: [third_user]) }
 
   context "when requesting to join a hub" do
     let(:domain) { user.email.split("@").last }
@@ -119,7 +119,7 @@ RSpec.describe "Hub Memberships API", type: :request do
         headers: headers
       expect(response).to have_http_status(:forbidden)
       json = JSON.parse(response.body)
-      expect(json["error"]).to eq("You're not allowed to perform this operation")
+      expect(json["error"]).to eq(I18n.t(:error_permission))
       expect(membership_to_update.reload.role).to eq("editor")
     end
 
@@ -242,7 +242,7 @@ RSpec.describe "Hub Memberships API", type: :request do
       }.to_not change(HubMembership, :count)
       expect(response).to have_http_status(:forbidden)
       json = JSON.parse(response.body)
-      expect(json["error"]).to eq("You're not allowed to perform this operation")
+      expect(json["error"]).to eq(I18n.t(:error_permission))
     end
 
     it "returns not found if user is not part of the hub" do

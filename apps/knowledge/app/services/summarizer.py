@@ -13,10 +13,12 @@ from app.core.constants import (
     MARKDOWN_OUTPUT_INSTRUCTION,
     SOURCE_DOCUMENT_TAG,
     SOURCE_PRIORITIZED_ATTRIBUTE,
+    SUMMARY_LENGTH_RULES,
     WEB_BOILERPLATE_FILTER_INSTRUCTION_FOR_SUMMARY,
+    AnswerLength,
     wrapping_context_has_prioritized_tag,
 )
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import LLMConfig, create_chat_model, current_llm_config
 from app.services.language import LANGUAGE_NAMES
 from app.services.personalization import fence_tag_re
 
@@ -35,20 +37,22 @@ class Summarizer:
         texts: list[str],
         *,
         request_sources: bool = False,
-        target_max_chars: int | None = None,
+        answer_length: AnswerLength | None = None,
         topical: bool = False,
         language: str | None = None,
         markdown: bool = False,
         request: str | None = None,
+        llm_config: LLMConfig | None = None,
     ):
         self.texts = texts
         self.request_sources = request_sources
-        self.target_max_chars = target_max_chars
+        self.answer_length = answer_length
         self.topical = topical
         self.language = language
         self.markdown = markdown
         self.request = _FENCE_TAG_RE.sub("", request).strip() if request else None
         self.config = Config()
+        self.llm_config = llm_config or current_llm_config()
 
     @staticmethod
     def _strip_fence_tags(text: str) -> str:
@@ -91,6 +95,19 @@ Example: if the texts contain <{SOURCE_DOCUMENT_TAG} ref="Ae4tr53R">, <{SOURCE_D
         "source material. You MUST NOT add facts, dates, or claims from your own knowledge — only "
         "summarize what the provided texts contain"
     )
+    # a short summary cannot be comprehensive; asking for both is what pushed short summaries past their target
+    _TOPICAL_BREADTH_INSTRUCTION_BRIEF = (
+        "Cover the main aspects of the topic present in the provided texts in order of importance, not only "
+        "the most recent events. You MUST NOT add facts, dates, or claims from your own knowledge — only "
+        "summarize what the provided texts contain"
+    )
+    _TASK_INSTRUCTION = (
+        "create a comprehensive yet concise summary that captures:\n"
+        "- The main themes and key points\n"
+        "- Important details and facts\n"
+        "- Overall context and significance"
+    )
+    _TASK_INSTRUCTION_BRIEF = "create a brief summary of the most important points only, in order of importance"
 
     _PRIORITIZED_CONFLICT_INSTRUCTION = (
         f'- When a wrapping <{SOURCE_DOCUMENT_TAG}> tag has `{SOURCE_PRIORITIZED_ATTRIBUTE}="true"`, '
@@ -138,15 +155,23 @@ Example: if the texts contain <{SOURCE_DOCUMENT_TAG} ref="Ae4tr53R">, <{SOURCE_D
 
     def _create_prompt(self) -> ChatPromptTemplate:
         source_instruction = self._SOURCE_ATTRIBUTION_INSTRUCTION if self.request_sources else ""
-        length_instruction = (
-            f"\n- Aim to stay under {self.target_max_chars} characters" if self.target_max_chars else ""
-        )
-        coverage_instruction = self._TOPICAL_BREADTH_INSTRUCTION if self.topical else self._RECENCY_PRIORITY_INSTRUCTION
+        brief = self.answer_length == "short"
+        length_instruction = f"\n- {SUMMARY_LENGTH_RULES[self.answer_length]}" if self.answer_length else ""
+        task_instruction = self._TASK_INSTRUCTION_BRIEF if brief else self._TASK_INSTRUCTION
+        if self.topical:
+            coverage_instruction = (
+                self._TOPICAL_BREADTH_INSTRUCTION_BRIEF if brief else self._TOPICAL_BREADTH_INSTRUCTION
+            )
+        else:
+            coverage_instruction = self._RECENCY_PRIORITY_INSTRUCTION
         prioritized_instruction = self._prioritized_source_instruction()
         request_instruction = self._REQUEST_SCOPE_INSTRUCTION if self.request else ""
         format_instruction = MARKDOWN_OUTPUT_INSTRUCTION if self.markdown else FLOWING_PROSE_INSTRUCTION
         # "prose only" here means "do not dump the source block", not "do not format"
         expected_summary_output = "the Markdown summary only" if self.markdown else "summary prose only"
+        # "prose only" next to a brevity rule read as "no tag"; the closing line restates it so short summaries keep it
+        if self.request_sources:
+            expected_summary_output += f", followed by the {CITED_SOURCES_OPEN} line"
 
         if self.language:
             language_name = LANGUAGE_NAMES.get(self.language, self.language)
@@ -183,10 +208,7 @@ Example: if the texts contain <{SOURCE_DOCUMENT_TAG} ref="Ae4tr53R">, <{SOURCE_D
                     "system",
                     f"""You are an expert at creating clear, concise summaries of text content.
 
-Your task is to analyze the provided text(s) and create a comprehensive yet concise summary that captures:
-- The main themes and key points
-- Important details and facts
-- Overall context and significance
+Your task is to analyze the provided text(s) and {task_instruction}
 
 Guidelines:
 - Create a cohesive summary even if multiple texts are provided
@@ -224,8 +246,7 @@ Guidelines:
             combined_text = self._prepare_combined_text()
 
             prompt = self._create_prompt()
-            llm_config = LLMConfig()
-            model = create_chat_model(llm_config.llm_summarizer, llm_config)
+            model = create_chat_model(self.llm_config.llm_summarizer, self.llm_config)
             parser = StrOutputParser()
 
             chain = prompt | model | parser

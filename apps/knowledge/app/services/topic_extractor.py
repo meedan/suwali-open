@@ -6,10 +6,10 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.core.circuit import LLMCircuitBreaker
-from app.core.config import Config
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import create_chat_model
 from app.core.llm_retry import invoke_with_output_retry
 from app.core.output_parsing import strict_format_instructions
+from app.core.settings import Settings, current_settings
 from app.services.language import LANGUAGE_NAMES, detect_text
 
 # Below this, there isn't enough signal to extract meaningful topics.
@@ -69,9 +69,8 @@ class TopicExtractor:
     returns up to `topic_extraction_max_count` broad topics, reusing existing canonical
     names where appropriate. Reused by document ingestion now and chat answers later."""
 
-    def __init__(self, config: Config | None = None, llm_config: LLMConfig | None = None):
-        self.config = config or Config()
-        self.llm_config = llm_config or LLMConfig()
+    def __init__(self, settings: Settings | None = None):
+        self.settings = settings or current_settings()
 
     async def extract(
         self,
@@ -80,7 +79,7 @@ class TopicExtractor:
         *,
         content_language: str | None = None,
     ) -> list[str]:
-        text_sample = (text or "")[: self.config.topic_extraction_max_input_chars]
+        text_sample = (text or "")[: self.settings.hub.topic_extraction_max_input_chars]
         if len(text_sample.strip()) < _MIN_TEXT_CHARS:
             logger.info("Insufficient text for topic extraction, returning no topics")
             return []
@@ -101,7 +100,7 @@ class TopicExtractor:
 
     def _select_candidate_topics(self, existing_topics: list[str]) -> list[str]:
         """Cap and dedupe existing hub topics offered to the LLM for reuse."""
-        return self._normalize(existing_topics, limit=self.config.topic_extraction_max_existing)
+        return self._normalize(existing_topics, limit=self.settings.hub.topic_extraction_max_existing)
 
     @staticmethod
     def _content_language_block(content_language: str | None) -> str:
@@ -126,9 +125,9 @@ class TopicExtractor:
             pydantic_object=TopicExtractionOutput
         )
         model = create_chat_model(
-            self.llm_config.llm_topic_extractor,
-            self.llm_config,
-            timeout_seconds=self.llm_config.llm_ingestion_timeout_seconds,
+            self.settings.llm.llm_topic_extractor,
+            self.settings.llm,
+            timeout_seconds=self.settings.llm.llm_ingestion_timeout_seconds,
         )
         existing_block = "\n".join(f"- {topic}" for topic in candidate_topics) if candidate_topics else "(none yet)"
         result: TopicExtractionOutput = invoke_with_output_retry(
@@ -136,7 +135,7 @@ class TopicExtractor:
                 "text_sample": text_sample,
                 "content_language_block": self._content_language_block(content_language),
                 "existing_topics": existing_block,
-                "max_topics": self.config.topic_extraction_max_count,
+                "max_topics": self.settings.hub.topic_extraction_max_count,
                 "output_format": strict_format_instructions(parser),
             },
             prompt=prompt,
@@ -149,7 +148,7 @@ class TopicExtractor:
     def _normalize(self, topics: list[str], limit: int | None = None) -> list[str]:
         """Trim, drop blanks, and de-duplicate case-insensitively while preserving order."""
         if limit is None:
-            limit = self.config.topic_extraction_max_count
+            limit = self.settings.hub.topic_extraction_max_count
 
         seen: set[str] = set()
         normalized: list[str] = []

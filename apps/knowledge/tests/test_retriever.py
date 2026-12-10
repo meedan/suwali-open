@@ -12,9 +12,10 @@ from neo4j_graphrag.generation import RagTemplate
 
 from app.core.constants import (
     ABBREVIATION_EXPANSION_RULE,
-    ANSWER_TARGET_MAX_CHARS,
+    ANSWER_LENGTH_RULES,
     CITED_SOURCES_CLOSE,
     CITED_SOURCES_OPEN,
+    ENTITY_DEFINITION_BREVITY_NOTE,
     HINDI_SCRIPT_RULES,
     OTHER_PASSAGES_HEADING,
     PRIORITIZED_PASSAGES_HEADING,
@@ -24,13 +25,14 @@ from app.core.constants import (
     wrapping_context_has_prioritized_tag,
 )
 from app.core.context import llm_fallback_used
-from app.core.llm_config import LLMConfig, LLMProfile
+from app.core.llm_config import LLMProfile
 from app.models.chat import (
     ChatRequest,
     ContextNote,
     DurationKey,
     ErrorType,
     ExternalResource,
+    HubTuning,
     Message,
     Metadata,
     PersonalizationSettings,
@@ -60,9 +62,11 @@ from app.services.retriever import (
     parse_sources_from_answer,
     prioritized_passage_is_most_similar,
     split_retrieved_chunks_field,
+    strip_cited_sources_tag,
     strip_document_tags,
 )
 from app.services.rewriter import HistoryAwareQuestionRewriter, HistoryAwareQuestionRewriterOutput
+from tests.conftest import make_llm_config, make_settings
 
 SRC_OPEN = CITED_SOURCES_OPEN
 SRC_CLOSE = CITED_SOURCES_CLOSE
@@ -91,17 +95,6 @@ def _reset_retriever_cache() -> Generator[None, None, None]:
     Retriever._cache.clear()
     yield
     Retriever._cache.clear()
-
-
-@pytest.fixture(autouse=True)
-def _disable_recency_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Ensure recency-first is off unless a test explicitly enables it.
-
-    Tests that don't mock Config use the real one, which reads from .env.
-    If the env has RETRIEVER_RECENCY_FIRST_ENABLED=true the recency path
-    causes extra searches and driver-type validation failures.
-    """
-    monkeypatch.setenv("RETRIEVER_RECENCY_FIRST_ENABLED", "false")
 
 
 def test_escape_lucene_query() -> None:
@@ -177,6 +170,15 @@ class TestParseSourcesFromAnswer:
         clean, cited = parse_sources_from_answer(answer)
         assert clean == "Answer."
         assert cited == []
+
+    def test_spaces_inside_tag(self) -> None:
+        answer = "Welcome!\n< cited_sources>doc1</ cited_sources >"
+        clean, cited = parse_sources_from_answer(answer)
+        assert clean == "Welcome!"
+        assert cited == ["doc1"]
+
+    def test_strip_cited_sources_tag(self) -> None:
+        assert strip_cited_sources_tag("Welcome!\n< cited_sources></cited_sources>\n") == "Welcome!"
 
     def test_multiline_answer_preserves_body(self) -> None:
         answer = f"Line one.\nLine two.\nLine three.\n{SRC_OPEN}a, b, c{SRC_CLOSE}"
@@ -362,7 +364,7 @@ class TestAtLeastOneCitationResolves:
 
 
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -476,11 +478,11 @@ def test_retriever_init_sets_up_all_components(
     mock_config.retriever_relevance_shadow_mode = True
     HUB_ID = 42
     chat = ChatRequest(hub_id=HUB_ID, message_id=1, message="Test msg")
-    llm_config = LLMConfig(llm_bedrock_fallback=False)
+    llm_config = make_llm_config(llm_bedrock_fallback=False)
     with (
         patch("app.services.retriever.resolve_provider", return_value=provider),
-        patch("app.services.retriever.Config", return_value=mock_config),
-        patch("app.services.retriever.LLMConfig", return_value=llm_config),
+        patch("app.core.settings.load_hub_config", return_value=mock_config),
+        patch("app.core.settings.load_llm_config", return_value=llm_config),
     ):
         retriever = Retriever(chat)
 
@@ -500,12 +502,12 @@ def test_retriever_init_sets_up_all_components(
             mock_guardrails_llm_class.assert_called_once()
             mock_plain_llm_class.assert_not_called()
             expected_llm = mock_guardrails_llm
-            assert mock_guardrails_llm_class.call_args.kwargs["timeout"] == retriever.llm_config.llm_timeout_seconds
+            assert mock_guardrails_llm_class.call_args.kwargs["timeout"] == retriever.settings.llm.llm_timeout_seconds
         else:
             mock_guardrails_llm_class.assert_not_called()
             mock_plain_llm_class.assert_called_once()
             expected_llm = mock_plain_llm
-            assert mock_plain_llm_class.call_args.kwargs["timeout"] == retriever.llm_config.llm_timeout_seconds
+            assert mock_plain_llm_class.call_args.kwargs["timeout"] == retriever.settings.llm.llm_timeout_seconds
     else:
         mock_guardrails_llm_class.assert_not_called()
         mock_plain_llm_class.assert_not_called()
@@ -522,6 +524,55 @@ def test_retriever_init_sets_up_all_components(
     assert retriever.driver == mock_driver
     assert retriever.embedder == mock_embedder
     assert retriever.graph_rag == mock_graph_rag
+
+
+@pytest.mark.parametrize(
+    ("model", "expected_params"),
+    [
+        ("gpt-4o-mini", {"temperature": 0.0, "top_p": 1.0, "max_tokens": 1000}),
+        ("gpt-6-luna", {"reasoning_effort": "low", "max_completion_tokens": 1000}),
+    ],
+)
+@patch("app.services.retriever.GraphRAG")
+@patch("app.services.retriever.OpenAILLMWithTiming")
+@patch("app.services.retriever.RagTemplate")
+@patch("app.services.retriever.HybridCypherRetriever")
+@patch("app.services.retriever.EmbedderFactory.get_embedder")
+@patch("app.services.retriever.Neo4jClient")
+def test_answer_llm_params_follow_the_model(
+    mock_neo4j_client: MagicMock,
+    mock_get_embedder: MagicMock,
+    mock_vcr_class: MagicMock,
+    mock_rag_template_class: MagicMock,
+    mock_plain_llm_class: MagicMock,
+    mock_graphrag_class: MagicMock,
+    model: str,
+    expected_params: dict[str, Any],
+) -> None:
+    mock_config = MagicMock()
+    mock_config.retriever_enable_guardrails = False
+    mock_config.retriever_enable_hyde = False
+    mock_config.retriever_enable_rephrasing = False
+    mock_config.retriever_top_k = 5
+    mock_config.retriever_document_limit = 100
+    mock_config.retriever_chunk_limit = 200
+    mock_config.retriever_relationship_limit = 500
+    mock_config.retriever_chunk_truncate_chars = 3000
+    mock_config.retriever_relevance_gate_enabled = False
+    mock_config.retriever_relevance_shadow_mode = True
+    llm_config = make_llm_config(
+        llm_bedrock_fallback=False,
+        llm_retriever=LLMProfile(model=model, temperature=0.0, max_tokens=1000),
+    )
+    chat = ChatRequest(hub_id=42, message_id=1, message="Test msg")
+    with (
+        patch("app.services.retriever.resolve_provider", return_value="OPENAI"),
+        patch("app.core.settings.load_hub_config", return_value=mock_config),
+        patch("app.core.settings.load_llm_config", return_value=llm_config),
+    ):
+        Retriever(chat)
+
+    assert mock_plain_llm_class.call_args.kwargs["model_params"] == expected_params
 
 
 @patch("app.services.retriever.GraphRAG")
@@ -576,7 +627,7 @@ def test_retriever_init_wraps_retriever_when_relevance_gate_enabled(
     chat = ChatRequest(hub_id=42, message_id=1, message="Test msg")
     with (
         patch("app.services.retriever.resolve_provider", return_value="OPENAI"),
-        patch("app.services.retriever.Config", return_value=mock_config),
+        patch("app.core.settings.load_hub_config", return_value=mock_config),
     ):
         Retriever(chat)
 
@@ -609,13 +660,16 @@ def _telemetry(**overrides: Any) -> RelevanceTelemetry:
 def _minimal_retriever_for_helper(wrapped: Any) -> Retriever:
     """Build a partial Retriever to exercise _run_graph_rag_search without full init."""
     retriever = Retriever.__new__(Retriever)
-    retriever.config = MagicMock()
-    retriever.config.retriever_relevance_shadow_mode = False
+    hub_config = MagicMock()
+    hub_config.retriever_relevance_shadow_mode = False
     retriever.embedder_id = "fake:model"
     retriever.chat = MagicMock(hub_id=99)
     retriever.retriever = wrapped
-    retriever.llm_config = LLMConfig(
-        llm_retriever=LLMProfile(provider="OPENAI", model="gpt-test"), bedrock_model="bedrock-test"
+    retriever.settings = make_settings(
+        hub=hub_config,
+        llm=make_llm_config(
+            llm_retriever=LLMProfile(provider="OPENAI", model="gpt-test"), bedrock_model="bedrock-test"
+        ),
     )
     rag_result = MagicMock()
     rag_result.answer = "answer"
@@ -733,8 +787,7 @@ def test_run_broad_retrieval_recreates_indexes_and_retries_on_missing_index() ->
     vector index directly via retriever.search(). If that index was dropped after the
     retriever was built, it should recreate the hub's indexes and retry once."""
     retriever = Retriever.__new__(Retriever)
-    retriever.config = MagicMock()
-    retriever.config.retriever_relevance_gate_enabled = False
+    retriever.settings = make_settings(hub=MagicMock(retriever_relevance_gate_enabled=False))
     retriever.chat = MagicMock(hub_id=99)
 
     mock_retriever_obj = MagicMock()
@@ -758,7 +811,7 @@ def test_run_broad_retrieval_recreates_indexes_and_retries_on_missing_index() ->
 
 
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -838,7 +891,7 @@ def test_retriever_run_returns_answer_from_graphrag_with_history(
 
 
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -1147,7 +1200,7 @@ def test_retriever_without_personalization_uses_default_persona(
 @patch("app.services.retriever.HybridCypherRetriever")
 @patch("app.services.retriever.EmbedderFactory.get_embedder")
 @patch("app.services.retriever.Neo4jClient")
-def test_retriever_system_instructions_include_answer_length_budget(
+def test_retriever_system_instructions_follow_the_hub_answer_length(
     mock_neo4j_client: MagicMock,
     mock_get_embedder: MagicMock,
     mock_vcr_class: MagicMock,
@@ -1159,10 +1212,52 @@ def test_retriever_system_instructions_include_answer_length_budget(
     mock_get_embedder.return_value = MagicMock()
     mock_rag_template_class.return_value = MagicMock()
 
-    Retriever(ChatRequest(hub_id=42, message_id=1, message="Test message"))
+    default = Retriever(ChatRequest(hub_id=42, message_id=1, message="Test message"))
+    default_instructions = mock_rag_template_class.call_args[1]["system_instructions"]
+    short = Retriever(
+        ChatRequest(hub_id=42, message_id=1, message="Test message", hub_tuning=HubTuning(answer_length="short"))
+    )
+    short_instructions = mock_rag_template_class.call_args[1]["system_instructions"]
 
-    system_instructions = mock_rag_template_class.call_args[1]["system_instructions"]
-    assert f"under {ANSWER_TARGET_MAX_CHARS} characters" in system_instructions
+    assert ANSWER_LENGTH_RULES["long"] in default_instructions
+    assert ANSWER_LENGTH_RULES["short"] in short_instructions
+    assert ANSWER_LENGTH_RULES["long"] not in short_instructions
+    assert ENTITY_DEFINITION_BREVITY_NOTE["long"] in default_instructions
+    assert ENTITY_DEFINITION_BREVITY_NOTE["short"] in short_instructions
+    assert ENTITY_DEFINITION_BREVITY_NOTE["long"] not in short_instructions
+    assert default._rag_components_cache_key() != short._rag_components_cache_key()
+
+
+@patch("app.services.retriever.GraphRAG")
+@patch("app.services.retriever.GuardrailsOpenAILLM")
+@patch("app.services.retriever.RagTemplate")
+@patch("app.services.retriever.HybridCypherRetriever")
+@patch("app.services.retriever.EmbedderFactory.get_embedder")
+@patch("app.services.retriever.Neo4jClient")
+def test_retriever_system_instructions_carry_the_recommendation_rule_only_with_election_guardrails(
+    mock_neo4j_client: MagicMock,
+    mock_get_embedder: MagicMock,
+    mock_vcr_class: MagicMock,
+    mock_rag_template_class: MagicMock,
+    mock_llm_class: MagicMock,
+    mock_graphrag_class: MagicMock,
+) -> None:
+    mock_neo4j_client.return_value.get_driver.return_value = MagicMock()
+    mock_get_embedder.return_value = MagicMock()
+    mock_rag_template_class.return_value = MagicMock()
+
+    generic = Retriever(ChatRequest(hub_id=42, message_id=1, message="Test message"))
+    generic_instructions = mock_rag_template_class.call_args[1]["system_instructions"]
+    election = Retriever(
+        ChatRequest(hub_id=42, message_id=1, message="Test message", hub_tuning=HubTuning(election_guardrails=True))
+    )
+    election_instructions = mock_rag_template_class.call_args[1]["system_instructions"]
+
+    assert "NO PERSONAL RECOMMENDATIONS" not in generic_instructions
+    assert "ATTRIBUTED CLAIMS, NEUTRAL VOICE" in generic_instructions
+    assert "- NO PERSONAL RECOMMENDATIONS: " in election_instructions
+    # the rule is baked into the cached template, so the two hubs must not share one
+    assert generic._rag_components_cache_key() != election._rag_components_cache_key()
 
 
 @patch("app.services.retriever.GraphRAG")
@@ -1892,7 +1987,7 @@ def test_retriever_with_personalization_and_external_resources(
 
 
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -1994,7 +2089,7 @@ def test_retriever_with_rephrasing_uses_rephrased_query_when_initial_answer_insu
     mock_answer_judge = MagicMock()
     mock_answer_judge_class.return_value = mock_answer_judge
     mock_answer_judge.evaluate.side_effect = lambda question, answer, context=None, temporal_context=None, **kwargs: (
-        True if "fundamentals" in question and "Retrieval-Augmented Generation" in answer else False
+        "Retrieval-Augmented Generation" in answer
     )
 
     mock_hyde_generator.generate.return_value = None
@@ -2076,7 +2171,7 @@ def test_retriever_with_parallel_rephrasing_uses_first_sufficient_answer(
     mock_answer_judge = MagicMock()
     mock_answer_judge_class.return_value = mock_answer_judge
     mock_answer_judge.evaluate.side_effect = lambda question, answer, context=None, temporal_context=None, **kwargs: (
-        True if "First variation" in question and "This is a sufficient answer" in answer else False
+        "This is a sufficient answer" in answer
     )
 
     mock_hyde_generator.generate.return_value = None
@@ -2177,6 +2272,61 @@ def test_try_rephrased_query_skips_judge_when_cancelled(
     assert result is None
     mock_graphrag.search.assert_called_once()
     mock_answer_judge.evaluate.assert_not_called()
+
+
+@patch("app.services.retriever.GraphRAG")
+@patch("app.services.retriever.GuardrailsOpenAILLM")
+@patch("app.services.retriever.RagTemplate")
+@patch("app.services.retriever.HybridCypherRetriever")
+@patch("app.services.retriever.EmbedderFactory.get_embedder")
+@patch("app.services.retriever.Neo4jClient")
+def test_try_rephrased_query_judges_against_original_question(
+    mock_neo4j_client: MagicMock,
+    mock_get_embedder: MagicMock,
+    mock_vcr_class: MagicMock,
+    mock_template_class: MagicMock,
+    mock_llm_class: MagicMock,
+    mock_graphrag_class: MagicMock,
+) -> None:
+    chat = ChatRequest(hub_id=99, message_id=1, message="Who won the 2018 regional final?", history=[])
+    retriever = Retriever(chat=chat, enable_rephrasing=True)
+
+    with (
+        patch.object(retriever, "_perform_search", return_value=("The 2022 winner was Team A.", ["chunk"])),
+        patch.object(retriever, "_is_insufficient_answer", return_value=True) as mock_judge,
+    ):
+        result = retriever._try_rephrased_query(
+            "Who won the regional final?", "Who won the 2018 regional final?", threading.Event()
+        )
+
+    assert result is None
+    assert mock_judge.call_args.args[2] == "Who won the 2018 regional final?"
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+@patch("app.services.retriever.GraphRAG")
+@patch("app.services.retriever.GuardrailsOpenAILLM")
+@patch("app.services.retriever.RagTemplate")
+@patch("app.services.retriever.HybridCypherRetriever")
+@patch("app.services.retriever.EmbedderFactory.get_embedder")
+@patch("app.services.retriever.Neo4jClient")
+def test_try_rephrased_query_skips_blank_query(
+    mock_neo4j_client: MagicMock,
+    mock_get_embedder: MagicMock,
+    mock_vcr_class: MagicMock,
+    mock_template_class: MagicMock,
+    mock_llm_class: MagicMock,
+    mock_graphrag_class: MagicMock,
+    blank: str,
+) -> None:
+    chat = ChatRequest(hub_id=99, message_id=1, message="Original query", history=[])
+    retriever = Retriever(chat=chat, enable_rephrasing=True)
+
+    with patch.object(retriever, "_perform_search") as mock_search:
+        result = retriever._try_rephrased_query(blank, "Original query", threading.Event())
+
+    assert result is None
+    mock_search.assert_not_called()
 
 
 @patch("app.services.retriever.HydeGenerator")
@@ -2537,6 +2687,7 @@ def test_retriever_is_insufficient_answer_uses_llm_judge(
         language=retriever.lang,
         cited_sources=None,
         source_document_ids=None,
+        election_guardrails=False,
         subject_out=ANY,
     )
 
@@ -2773,7 +2924,7 @@ def test_retriever_with_rephrasing_uses_llm_judge_for_adequacy(
     mock_hyde_generator_class.return_value = mock_hyde_generator
     # judge approves only the rephrased answer
     mock_answer_judge.evaluate.side_effect = lambda question, answer, context=None, temporal_context=None, **kwargs: (
-        "Rephrased" in question and "good answer" in answer.lower()
+        "good answer" in answer.lower()
     )
 
     mock_rephraser.rephrase.return_value = ["Rephrased question"]
@@ -2808,9 +2959,9 @@ def test_retriever_with_rephrasing_uses_llm_judge_for_adequacy(
     # verify the judge evaluated both the initial and rephrased queries (order-independent)
     calls = mock_answer_judge.evaluate.call_args_list
     initial_calls = [c for c in calls if c.args[0] == "Original question" and c.args[1] == "Vague answer."]
-    rephrased_calls = [c for c in calls if c.args[0] == "Rephrased question"]
+    rephrased_calls = [c for c in calls if c.args[0] == "Original question" and "good answer" in c.args[1].lower()]
     assert len(initial_calls) >= 1, "Judge should evaluate the initial answer"
-    assert len(rephrased_calls) >= 1, "Judge should evaluate the rephrased answer"
+    assert len(rephrased_calls) >= 1, "Judge should evaluate the rephrased answer against the original question"
     assert "context" in initial_calls[0].kwargs
     assert "context" in rephrased_calls[0].kwargs
 
@@ -2923,9 +3074,9 @@ def test_retriever_rephrasing_success_skips_hyde(
     mock_answer_judge = MagicMock()
 
     mock_answer_judge_class.return_value = mock_answer_judge
-    # judge approves only rephrased queries
+    # judge approves only the rephrased query's answer
     mock_answer_judge.evaluate.side_effect = lambda question, answer, context=None, temporal_context=None, **kwargs: (
-        "Rephrased" in question
+        "Good answer" in answer
     )
 
     mock_hyde_generator_class.return_value = mock_hyde_generator
@@ -3120,7 +3271,7 @@ def test_retriever_hyde_disabled_skips_hyde(
 
     chat = ChatRequest(hub_id=99, message_id=1, message="Test query here", history=[])
 
-    with patch("app.services.retriever.Config") as mock_config_class:
+    with patch("app.core.settings.load_hub_config") as mock_config_class:
         mock_config = MagicMock()
         mock_config.retriever_enable_hyde = False
         mock_config.retriever_enable_rephrasing = False
@@ -3256,7 +3407,7 @@ def test_retriever_with_enrichment_facts_uses_original_query_for_llm(
 
     enrichment_facts = ["Alain Berthoz member of: Academia Europaea", "Alain Berthoz birth date: 1939"]
     user_message = "What does Alain Berthoz do?"
-    with patch("app.services.retriever.Config") as mock_config_class:
+    with patch("app.core.settings.load_hub_config") as mock_config_class:
         mock_config = MagicMock()
         mock_config.retriever_enable_hyde = False
         mock_config.retriever_enable_rephrasing = False
@@ -3331,7 +3482,7 @@ def test_retriever_without_enrichment_facts_does_not_embed_query(
     mock_answer_judge_class.return_value.evaluate.return_value = True
 
     user_message = "What is RAG?"
-    with patch("app.services.retriever.Config") as mock_config_class:
+    with patch("app.core.settings.load_hub_config") as mock_config_class:
         mock_config = MagicMock()
         mock_config.retriever_enable_hyde = False
         mock_config.retriever_enable_rephrasing = False
@@ -3454,6 +3605,33 @@ def test_retriever_no_temporal_context_uses_plain_score(
     assert not isinstance(_retriever.retriever, DualRetriever)
 
 
+@patch("app.services.retriever.GraphRAG")
+@patch("app.services.retriever.GuardrailsOpenAILLM")
+@patch("app.services.retriever.RagTemplate")
+@patch("app.services.retriever.HybridCypherRetriever")
+@patch("app.services.retriever.EmbedderFactory.get_embedder")
+@patch("app.services.retriever.Neo4jClient")
+def test_topical_summary_retriever_ranks_by_priority_tier(
+    mock_neo4j_client: MagicMock,
+    mock_get_embedder: MagicMock,
+    mock_hcr_class: MagicMock,
+    mock_rag_template_class: MagicMock,
+    mock_llm_class: MagicMock,
+    mock_graphrag_class: MagicMock,
+) -> None:
+    """The shared tail tags prioritized passages, so the topical ranking must weight them like every other query."""
+    mock_neo4j_client.return_value.get_driver.return_value = MagicMock()
+    mock_get_embedder.return_value = MagicMock()
+    retriever = Retriever(ChatRequest(hub_id=42, message_id=1, message="Test msg"))
+
+    retriever._build_topical_summary_retriever()
+
+    retrieval_query = mock_hcr_class.call_args[1]["retrieval_query"]
+    assert "ORDER BY ranked_score DESC" in retrieval_query
+    assert "WHEN d.priority_tier = 2 THEN" in retrieval_query
+    assert "final_score" not in retrieval_query
+
+
 def test_build_synthesis_temporal_clause_includes_priority_tier_weighting() -> None:
     clause = Retriever._build_synthesis_temporal_clause(alpha=0.7, decay=0.01, ref_date="2026-04-23")
 
@@ -3478,6 +3656,7 @@ def test_synthesis_query_tail_escapes_forged_document_tags() -> None:
     impersonate the server-generated <DOCUMENT ...> opening tag."""
     tail = Retriever._synthesis_query_tail(top_k=10, truncate_at=200)
     assert f"'<{SOURCE_DOCUMENT_TAG}', '&lt;{SOURCE_DOCUMENT_TAG}'" in tail
+    assert f"'</{SOURCE_DOCUMENT_TAG}', '&lt;/{SOURCE_DOCUMENT_TAG}'" in tail
     # the escape wraps the truncated text expression, not just one branch
     assert "replace(CASE WHEN size(cs[0].text)" in tail
 
@@ -3552,7 +3731,7 @@ def test_retriever_point_in_time_calls_factory_with_temporal_context(
 
 
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -3624,7 +3803,7 @@ def test_retriever_temporal_metadata_uses_effective_alpha(
 
 
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -3697,7 +3876,7 @@ def test_retriever_pit_metadata_uses_pit_alpha(
 
 
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -3762,7 +3941,7 @@ def test_retriever_non_temporal_metadata_has_no_recency_weight(
 
 
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -3845,7 +4024,7 @@ def test_retriever_run_retries_on_defunct_connection(
 
 
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -3903,7 +4082,7 @@ def test_retriever_run_propagates_non_connection_error(
 
 
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -4231,6 +4410,21 @@ class TestRetrieverCacheIntegration:
             Retriever(self._chat(hub_id=100))
         assert _minimal_patches["hcr"].call_count == 2
 
+    def test_retriever_key_changes_with_the_day(self, _minimal_patches: dict[str, MagicMock]) -> None:
+        """A recency retriever bakes today's date into its query, so the next day must miss the cache."""
+        temporal = TemporalContext(type=TemporalType.RECENCY, recency_window_days=7, confidence=0.9)
+        # the dual retriever a recency context builds validates the driver, which the fixture only mocks
+        with (
+            patch("app.services.retriever.date") as mock_date,
+            patch.object(Retriever, "_build_base_retriever", return_value=MagicMock()),
+        ):
+            mock_date.today.return_value = date(2026, 5, 11)
+            monday = Retriever(self._chat(), temporal_context=temporal)._retriever_cache_key(None)
+            mock_date.today.return_value = date(2026, 5, 15)
+            friday = Retriever(self._chat(), temporal_context=temporal)._retriever_cache_key(None)
+        assert monday != friday
+        assert monday[:-1] == friday[:-1]
+
     def test_reconnect_reuses_components_rebuilds_retriever(self, _minimal_patches: dict[str, MagicMock]) -> None:
         """After _reconnect: component cache hits (same template/LLM); retriever is rebuilt
         because the new driver object fails the identity check against the cached driver."""
@@ -4291,8 +4485,6 @@ class TestRetrieverCacheIntegration:
 
 def _recency_config(**overrides: Any) -> MagicMock:
     config = MagicMock()
-    config.retriever_recency_first_enabled = True
-    config.retriever_recency_first_window_days = 90
     config.retriever_person_entity_filter = True
     config.retriever_enable_rephrasing = False
     config.retriever_enable_hyde = False
@@ -4308,7 +4500,7 @@ def _recency_config(**overrides: Any) -> MagicMock:
     return config
 
 
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -4332,7 +4524,12 @@ def test_retriever_recency_first_builds_recency_retriever(
     mock_recency = MagicMock(spec=RecencyFirstRetriever)
     mock_recency_class.build.return_value = mock_recency
 
-    chat = ChatRequest(hub_id=7, message_id=1, message="What is going on?")
+    chat = ChatRequest(
+        hub_id=7,
+        message_id=1,
+        message="What is going on?",
+        hub_tuning=HubTuning(recency_first=True, recency_window_days=90),
+    )
     retriever = Retriever(chat)
 
     assert retriever.recency_first_active is True
@@ -4344,7 +4541,7 @@ def test_retriever_recency_first_builds_recency_retriever(
     mock_hcr_class.assert_not_called()
 
 
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -4364,7 +4561,7 @@ def test_retriever_recency_first_disabled_uses_hybrid(
 ) -> None:
     mock_neo4j_client.return_value.get_driver.return_value = MagicMock()
     mock_get_embedder.return_value = MagicMock()
-    mock_config_class.return_value = _recency_config(retriever_recency_first_enabled=False)
+    mock_config_class.return_value = _recency_config()
 
     chat = ChatRequest(hub_id=7, message_id=1, message="What is going on?")
     retriever = Retriever(chat)
@@ -4375,7 +4572,7 @@ def test_retriever_recency_first_disabled_uses_hybrid(
 
 
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
 @patch("app.services.retriever.RagTemplate")
@@ -4402,7 +4599,9 @@ def test_retriever_recency_first_falls_back_to_full_corpus_on_empty(
     mock_answer_judge.evaluate.return_value = True
     mock_answer_judge_class.return_value = mock_answer_judge
 
-    chat = ChatRequest(hub_id=7, message_id=1, message="What is going on?", history=[])
+    chat = ChatRequest(
+        hub_id=7, message_id=1, message="What is going on?", history=[], hub_tuning=HubTuning(recency_first=True)
+    )
     retriever = Retriever(chat)
     assert retriever.recency_first_active is True
 
@@ -4464,6 +4663,31 @@ def test_extract_metadata_strips_kg_rels_from_judge_chunks() -> None:
     assert "Croatia" in tokenized  # generator context, kg_rels included, drives query_tokens
     assert metadata.documents_count == 1
     assert metadata.document_ids_used == ["doc1"]
+
+
+def test_extract_metadata_counts_a_document_once_across_dual_retriever_legs() -> None:
+    """The temporal and semantic legs each report their own document_count; a document in both is one document."""
+    retriever = Retriever.__new__(Retriever)
+    retriever.chat = ChatRequest(hub_id=7, message_id=1, message="what happened this week", history=[])
+    retriever.tokenizer = MagicMock()
+    retriever.tokenizer.encode.side_effect = lambda text: text.split()
+
+    def item(document_ids: str, count: int) -> MagicMock:
+        record = MagicMock()
+        record.content = (
+            f"<Record document_count={count} document_ids_used='{document_ids}' "
+            f"retrieved_chunks='' entities='' context='=== text ==='>"
+        )
+        return record
+
+    rag_result = MagicMock()
+    rag_result.retriever_result.items = [item("doc_a|doc_b", 2), item("doc_a|doc_c", 2)]
+
+    metadata = Metadata()
+    retriever._extract_metadata_from_rag_result(rag_result, metadata)
+
+    assert metadata.documents_count == 3
+    assert sorted(metadata.document_ids_used or []) == ["doc_a", "doc_b", "doc_c"]
 
 
 def test_extract_metadata_groups_prioritized_passages_in_judge_chunks() -> None:
@@ -4735,7 +4959,7 @@ def test_regenerate_without_unsupported_swallows_llm_failure() -> None:
 
 
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.OpenAILLMWithTiming")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
@@ -4816,7 +5040,7 @@ def test_run_regenerates_over_same_chunks_when_judge_finds_unsupported_entity(
 
     chat = ChatRequest(hub_id=99, message_id=1, message="Who holds the four seats?", history=[])
     with patch.object(Retriever._cache, "get_or_build_components", return_value=(mock_template, mock_regen_llm)):
-        retriever = Retriever(chat=chat, recency_first_enabled=False)
+        retriever = Retriever(chat=chat)
         retriever.graph_rag = mock_graphrag
         response = retriever.run()
 
@@ -4875,7 +5099,7 @@ def test_regenerate_with_correction_states_the_passages_value() -> None:
 
 @patch("app.services.retriever.QueryRephraser")
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.OpenAILLMWithTiming")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
@@ -4959,7 +5183,7 @@ def test_run_corrects_contradicted_user_claim_without_re_searching(
         hub_id=99, message_id=1, message="My friend said the permit office closes at 6pm. Can I go at 5pm?", history=[]
     )
     with patch.object(Retriever._cache, "get_or_build_components", return_value=(mock_template, mock_regen_llm)):
-        retriever = Retriever(chat=chat, recency_first_enabled=False)
+        retriever = Retriever(chat=chat)
         retriever.graph_rag = mock_graphrag
         response = retriever.run()
 
@@ -5059,7 +5283,7 @@ def test_regenerate_with_place_gap_opens_with_the_gap() -> None:
 
 @patch("app.services.retriever.QueryRephraser")
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.OpenAILLMWithTiming")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
@@ -5138,7 +5362,7 @@ def test_run_states_the_gap_for_an_uncovered_place_without_re_searching(
 
     chat = ChatRequest(hub_id=99, message_id=1, message="I'm in State A, I need voting by mail info", history=[])
     with patch.object(Retriever._cache, "get_or_build_components", return_value=(mock_template, mock_regen_llm)):
-        retriever = Retriever(chat=chat, recency_first_enabled=False)
+        retriever = Retriever(chat=chat)
         retriever.graph_rag = mock_graphrag
         response = retriever.run()
 
@@ -5263,7 +5487,7 @@ def _widening_graphrag(answer: str) -> MagicMock:
 
 @patch("app.services.retriever.QueryRephraser")
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.OpenAILLMWithTiming")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
@@ -5303,7 +5527,7 @@ def test_run_widens_a_town_absent_from_the_corpus_to_its_region_before_searching
         conversation_context=_AUSTIN_NOTE,
     )
     with patch.object(Retriever._cache, "get_or_build_components", return_value=(template, MagicMock())):
-        retriever = Retriever(chat=chat, place_names=["Austin"], recency_first_enabled=False)
+        retriever = Retriever(chat=chat, place_names=["Austin"])
         retriever._subject_in_corpus = MagicMock(return_value=False)  # type: ignore[method-assign]
         response = retriever.run()
 
@@ -5328,7 +5552,7 @@ def test_run_widens_a_town_absent_from_the_corpus_to_its_region_before_searching
 
 @patch("app.services.retriever.QueryRephraser")
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.OpenAILLMWithTiming")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
@@ -5390,7 +5614,7 @@ def test_run_widens_to_the_region_when_the_judge_finds_no_passage_for_the_town(
     _bind_priority_gated_format(template)
     chat = ChatRequest(hub_id=99, message_id=1, message=asked, history=[], conversation_context=_AUSTIN_NOTE)
     with patch.object(Retriever._cache, "get_or_build_components", return_value=(template, MagicMock())):
-        retriever = Retriever(chat=chat, place_names=["Austin"], recency_first_enabled=False)
+        retriever = Retriever(chat=chat, place_names=["Austin"])
         retriever._subject_in_corpus = MagicMock(return_value=True)  # type: ignore[method-assign]
         response = retriever.run()
 
@@ -5412,7 +5636,7 @@ def test_run_widens_to_the_region_when_the_judge_finds_no_passage_for_the_town(
 
 @patch("app.services.retriever.QueryRephraser")
 @patch("app.services.retriever.AnswerJudge")
-@patch("app.services.retriever.Config")
+@patch("app.core.settings.load_hub_config")
 @patch("app.services.retriever.GraphRAG")
 @patch("app.services.retriever.OpenAILLMWithTiming")
 @patch("app.services.retriever.GuardrailsOpenAILLM")
@@ -5461,7 +5685,7 @@ def test_run_keeps_a_town_the_user_typed_as_asked(
         history=[],
         conversation_context=_AUSTIN_NOTE,
     )
-    retriever = Retriever(chat=chat, place_names=["Austin"], recency_first_enabled=False)
+    retriever = Retriever(chat=chat, place_names=["Austin"])
     retriever._subject_in_corpus = MagicMock(return_value=False)  # type: ignore[method-assign]
     response = retriever.run()
 

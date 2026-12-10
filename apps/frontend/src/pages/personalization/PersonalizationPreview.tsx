@@ -4,6 +4,8 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 
 import type { Scenario } from '@customTypes/external-resource';
 
+import { languageOptionLabel } from '@helpers/languages';
+
 import { fetchAbout } from '@services/AboutService';
 import { fetchPreview } from '@services/HubService';
 
@@ -98,8 +100,8 @@ const PersonalizationPreview = ({ hubId, defaultLanguage, hubLanguages }: Person
           size="large"
         >
           <>
-            {languageOptions.map(({ code, name }) => (
-              <SelectItem key={code} value={code}>{name}</SelectItem>
+            {languageOptions.map(option => (
+              <SelectItem key={option.code} value={option.code}>{languageOptionLabel(option, intl)}</SelectItem>
             ))}
           </>
         </Select>

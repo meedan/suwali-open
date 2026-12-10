@@ -135,13 +135,13 @@
   &.paused {
     .type,
     .icon {
-      color: var(--color-orange-41);
+      color: var(--color-paused);
     }
   }
 
   &.published {
     .type {
-      color: var(--color-green-33);
+      color: var(--color-positive);
     }
   }
 

@@ -1,11 +1,12 @@
-\restrict azlzyUIsMckQmK4Ufqr5zrr39v7ils3baKH8hjwXfFYPQkpOYKCB9mnx8vZVkAn
+\restrict SFdh9YM9VqLB1XTqb96am9kqQyFXrUteKAxfFgPq6giAGY32ZUVaR7ABf7XWZU2
 
--- Dumped from database version 17.11 (Debian 17.11-1.pgdg12+2)
--- Dumped by pg_dump version 17.11 (Debian 17.11-1.pgdg13+2)
+-- Dumped from database version 17.12 (Debian 17.12-1.pgdg12+1)
+-- Dumped by pg_dump version 17.12 (Debian 17.12-1.pgdg13+1)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -260,6 +261,34 @@ CREATE TABLE audit.documents_log (
 
 ALTER TABLE audit.documents_log ALTER COLUMN log_id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME audit.documents_log_log_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: hub_invitations_log; Type: TABLE; Schema: audit; Owner: -
+--
+
+CREATE TABLE audit.hub_invitations_log (
+    log_id bigint NOT NULL,
+    log_timestamp timestamp with time zone DEFAULT now() NOT NULL,
+    log_user_id bigint,
+    operation text NOT NULL,
+    old_data jsonb,
+    new_data jsonb
+);
+
+
+--
+-- Name: hub_invitations_log_log_id_seq; Type: SEQUENCE; Schema: audit; Owner: -
+--
+
+ALTER TABLE audit.hub_invitations_log ALTER COLUMN log_id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME audit.hub_invitations_log_log_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -1015,6 +1044,43 @@ ALTER SEQUENCE public.external_users_id_seq OWNED BY public.external_users.id;
 
 
 --
+-- Name: hub_invitations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.hub_invitations (
+    id bigint NOT NULL,
+    hub_id bigint NOT NULL,
+    invited_by_id bigint,
+    email character varying NOT NULL,
+    role integer DEFAULT 1 NOT NULL,
+    token_digest character varying NOT NULL,
+    expires_at timestamp(6) without time zone NOT NULL,
+    accepted_at timestamp(6) without time zone,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+
+--
+-- Name: hub_invitations_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.hub_invitations_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: hub_invitations_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.hub_invitations_id_seq OWNED BY public.hub_invitations.id;
+
+
+--
 -- Name: hub_memberships; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1049,44 +1115,12 @@ ALTER SEQUENCE public.hub_memberships_id_seq OWNED BY public.hub_memberships.id;
 
 
 --
--- Name: hub_reserved_invite_codes; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.hub_reserved_invite_codes (
-    id bigint NOT NULL,
-    code character varying NOT NULL,
-    created_at timestamp(6) without time zone NOT NULL,
-    updated_at timestamp(6) without time zone NOT NULL
-);
-
-
---
--- Name: hub_reserved_invite_codes_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.hub_reserved_invite_codes_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: hub_reserved_invite_codes_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.hub_reserved_invite_codes_id_seq OWNED BY public.hub_reserved_invite_codes.id;
-
-
---
 -- Name: hubs; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.hubs (
     id bigint NOT NULL,
     name character varying,
-    invite_code character varying NOT NULL,
     organization_id bigint NOT NULL,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
@@ -1104,7 +1138,8 @@ CREATE TABLE public.hubs (
     contribution_workflow_mode character varying DEFAULT 'direct'::character varying NOT NULL,
     deletion_requested_at timestamp(6) without time zone,
     deletion_requested_by_email character varying,
-    contribution_audience character varying DEFAULT 'trusted_end_users'::character varying NOT NULL
+    contribution_audience character varying DEFAULT 'trusted_end_users'::character varying NOT NULL,
+    tuning jsonb DEFAULT '{}'::jsonb NOT NULL
 );
 
 
@@ -1755,17 +1790,17 @@ ALTER TABLE ONLY public.external_users ALTER COLUMN id SET DEFAULT nextval('publ
 
 
 --
+-- Name: hub_invitations id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hub_invitations ALTER COLUMN id SET DEFAULT nextval('public.hub_invitations_id_seq'::regclass);
+
+
+--
 -- Name: hub_memberships id; Type: DEFAULT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.hub_memberships ALTER COLUMN id SET DEFAULT nextval('public.hub_memberships_id_seq'::regclass);
-
-
---
--- Name: hub_reserved_invite_codes id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.hub_reserved_invite_codes ALTER COLUMN id SET DEFAULT nextval('public.hub_reserved_invite_codes_id_seq'::regclass);
 
 
 --
@@ -1910,6 +1945,14 @@ ALTER TABLE ONLY audit.conversations_log
 
 ALTER TABLE ONLY audit.documents_log
     ADD CONSTRAINT documents_log_pkey PRIMARY KEY (log_id);
+
+
+--
+-- Name: hub_invitations_log hub_invitations_log_pkey; Type: CONSTRAINT; Schema: audit; Owner: -
+--
+
+ALTER TABLE ONLY audit.hub_invitations_log
+    ADD CONSTRAINT hub_invitations_log_pkey PRIMARY KEY (log_id);
 
 
 --
@@ -2105,19 +2148,19 @@ ALTER TABLE ONLY public.external_users
 
 
 --
+-- Name: hub_invitations hub_invitations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hub_invitations
+    ADD CONSTRAINT hub_invitations_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: hub_memberships hub_memberships_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.hub_memberships
     ADD CONSTRAINT hub_memberships_pkey PRIMARY KEY (id);
-
-
---
--- Name: hub_reserved_invite_codes hub_reserved_invite_codes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.hub_reserved_invite_codes
-    ADD CONSTRAINT hub_reserved_invite_codes_pkey PRIMARY KEY (id);
 
 
 --
@@ -2271,6 +2314,13 @@ CREATE INDEX contributions_log_timestamp_idx ON audit.contributions_log USING bt
 
 
 --
+-- Name: conversations_log_inserted_participant_type_idx; Type: INDEX; Schema: audit; Owner: -
+--
+
+CREATE INDEX conversations_log_inserted_participant_type_idx ON audit.conversations_log USING btree (((new_data ->> 'participant_type'::text))) WHERE (operation = 'INSERT'::text);
+
+
+--
 -- Name: conversations_log_timestamp_idx; Type: INDEX; Schema: audit; Owner: -
 --
 
@@ -2292,6 +2342,27 @@ CREATE INDEX documents_log_timestamp_idx ON audit.documents_log USING btree (log
 
 
 --
+-- Name: hub_invitations_log_deleted_email_idx; Type: INDEX; Schema: audit; Owner: -
+--
+
+CREATE INDEX hub_invitations_log_deleted_email_idx ON audit.hub_invitations_log USING btree (((old_data ->> 'email'::text))) WHERE (operation = 'DELETE'::text);
+
+
+--
+-- Name: hub_invitations_log_new_email_idx; Type: INDEX; Schema: audit; Owner: -
+--
+
+CREATE INDEX hub_invitations_log_new_email_idx ON audit.hub_invitations_log USING btree (((new_data ->> 'email'::text))) WHERE (operation = ANY (ARRAY['INSERT'::text, 'UPDATE'::text]));
+
+
+--
+-- Name: hub_invitations_log_timestamp_idx; Type: INDEX; Schema: audit; Owner: -
+--
+
+CREATE INDEX hub_invitations_log_timestamp_idx ON audit.hub_invitations_log USING btree (log_timestamp);
+
+
+--
 -- Name: hub_memberships_log_deleted_hub_id_idx; Type: INDEX; Schema: audit; Owner: -
 --
 
@@ -2299,10 +2370,24 @@ CREATE INDEX hub_memberships_log_deleted_hub_id_idx ON audit.hub_memberships_log
 
 
 --
+-- Name: hub_memberships_log_deleted_user_id_idx; Type: INDEX; Schema: audit; Owner: -
+--
+
+CREATE INDEX hub_memberships_log_deleted_user_id_idx ON audit.hub_memberships_log USING btree (((old_data ->> 'user_id'::text))) WHERE (operation = 'DELETE'::text);
+
+
+--
 -- Name: hub_memberships_log_inserted_hub_id_idx; Type: INDEX; Schema: audit; Owner: -
 --
 
 CREATE INDEX hub_memberships_log_inserted_hub_id_idx ON audit.hub_memberships_log USING btree (((new_data ->> 'hub_id'::text))) WHERE (operation = 'INSERT'::text);
+
+
+--
+-- Name: hub_memberships_log_new_user_id_idx; Type: INDEX; Schema: audit; Owner: -
+--
+
+CREATE INDEX hub_memberships_log_new_user_id_idx ON audit.hub_memberships_log USING btree (((new_data ->> 'user_id'::text))) WHERE (operation = ANY (ARRAY['INSERT'::text, 'UPDATE'::text]));
 
 
 --
@@ -2436,6 +2521,13 @@ CREATE INDEX users_log_inserted_id_idx ON audit.users_log USING btree (((new_dat
 --
 
 CREATE INDEX users_log_timestamp_idx ON audit.users_log USING btree (log_timestamp);
+
+
+--
+-- Name: users_log_updated_id_idx; Type: INDEX; Schema: audit; Owner: -
+--
+
+CREATE INDEX users_log_updated_id_idx ON audit.users_log USING btree (((new_data ->> 'id'::text))) WHERE (operation = 'UPDATE'::text);
 
 
 --
@@ -2698,6 +2790,34 @@ CREATE INDEX index_external_users_on_last_message_at ON public.external_users US
 
 
 --
+-- Name: index_hub_invitations_on_hub_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_hub_invitations_on_hub_id ON public.hub_invitations USING btree (hub_id);
+
+
+--
+-- Name: index_hub_invitations_on_invited_by_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_hub_invitations_on_invited_by_id ON public.hub_invitations USING btree (invited_by_id);
+
+
+--
+-- Name: index_hub_invitations_on_token_digest; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_hub_invitations_on_token_digest ON public.hub_invitations USING btree (token_digest);
+
+
+--
+-- Name: index_hub_invitations_one_open_per_hub_email; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_hub_invitations_one_open_per_hub_email ON public.hub_invitations USING btree (hub_id, email) WHERE (accepted_at IS NULL);
+
+
+--
 -- Name: index_hub_memberships_on_hub_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2740,24 +2860,10 @@ CREATE UNIQUE INDEX index_hub_memberships_on_user_id_and_hub_id ON public.hub_me
 
 
 --
--- Name: index_hub_reserved_invite_codes_on_code; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX index_hub_reserved_invite_codes_on_code ON public.hub_reserved_invite_codes USING btree (code);
-
-
---
 -- Name: index_hubs_on_contribution_code; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX index_hubs_on_contribution_code ON public.hubs USING btree (contribution_code);
-
-
---
--- Name: index_hubs_on_invite_code; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX index_hubs_on_invite_code ON public.hubs USING btree (invite_code);
 
 
 --
@@ -3104,6 +3210,13 @@ CREATE TRIGGER audit_trigger AFTER INSERT OR DELETE OR UPDATE ON public.document
 
 
 --
+-- Name: hub_invitations audit_trigger; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_trigger AFTER INSERT OR DELETE OR UPDATE ON public.hub_invitations FOR EACH ROW EXECUTE FUNCTION audit.on_change_trigger_func();
+
+
+--
 -- Name: hub_memberships audit_trigger; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -3201,6 +3314,14 @@ ALTER TABLE ONLY public.message_clusters
 
 ALTER TABLE ONLY public.messages
     ADD CONSTRAINT fk_messages_message_cluster FOREIGN KEY (message_cluster_id) REFERENCES public.message_clusters(id) ON DELETE SET NULL;
+
+
+--
+-- Name: hub_invitations fk_rails_0840aa9d70; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hub_invitations
+    ADD CONSTRAINT fk_rails_0840aa9d70 FOREIGN KEY (hub_id) REFERENCES public.hubs(id);
 
 
 --
@@ -3444,6 +3565,14 @@ ALTER TABLE ONLY public.notebooks
 
 
 --
+-- Name: hub_invitations fk_rails_df27f438b7; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.hub_invitations
+    ADD CONSTRAINT fk_rails_df27f438b7 FOREIGN KEY (invited_by_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
 -- Name: bulk_conversation_exports fk_rails_e76f11fea0; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3471,11 +3600,17 @@ ALTER TABLE ONLY public.topic_subscriptions
 -- PostgreSQL database dump complete
 --
 
-\unrestrict azlzyUIsMckQmK4Ufqr5zrr39v7ils3baKH8hjwXfFYPQkpOYKCB9mnx8vZVkAn
+\unrestrict SFdh9YM9VqLB1XTqb96am9kqQyFXrUteKAxfFgPq6giAGY32ZUVaR7ABf7XWZU2
 
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261204191420'),
+('20261203202200'),
+('20261201221517'),
+('20261128170707'),
+('20261126234817'),
+('20261126175023'),
 ('20261119192145'),
 ('20261111204311'),
 ('20261111172124'),

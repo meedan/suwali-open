@@ -9,7 +9,10 @@ class Conversation < ApplicationRecord
 
   anonymizable :title, :context
 
-  MAX_CONTEXT_NOTES = 1
+  # notes kept per conversation for each note type (the Knowledge Service's app/core/context_notes.py);
+  # a note stored without a type is a location
+  MAX_CONTEXT_NOTES_PER_TYPE = {"location" => 1}.freeze
+  DEFAULT_CONTEXT_NOTE_TYPE = "location"
   MAX_CONTEXT_NOTE_LENGTH = 200
 
   belongs_to :hub
@@ -43,6 +46,8 @@ class Conversation < ApplicationRecord
   # For lookups by ID, where the hub isn't already fixed
   scope :readable_by, ->(user) { accessible_by(user).listed_for(user) }
   scope :current_for, ->(participant, platform) { not_deleted.where(participant:, platform:) }
+  # End-user conversations; internal ones are the hub team talking to its own bot
+  scope :not_internal, -> { where.not(platform: "internal") }
 
   has_many :messages, dependent: :destroy
 
@@ -109,11 +114,11 @@ class Conversation < ApplicationRecord
   end
 
   def context_for_knowledge_service
-    context.map { |note| note.slice("id", "text") }
+    context.map { |note| {"id" => note["id"], "type" => context_note_type(note), "text" => note["text"]} }
   end
 
   # Overlapping messages can each add a note and their callbacks can arrive out of order, so the cap
-  # keeps the notes from the newest messages
+  # keeps the notes from the newest messages, separately for each type
   def apply_context_updates!(updates, message)
     updates = Array(updates).select { |update| update.is_a?(Hash) }
     return if updates.empty?
@@ -123,11 +128,15 @@ class Conversation < ApplicationRecord
       notes = context.reject { |note| removed_ids.include?(note["id"]) }
       updates.each do |update|
         text = update["text"].to_s.strip
+        type = context_note_type(update)
         next unless update["op"] == "add" && text.present? && text.length <= MAX_CONTEXT_NOTE_LENGTH
-        next if notes.any? { |note| note["text"].casecmp?(text) }
-        notes << {"id" => SecureRandom.uuid, "text" => text, "message_id" => message.id, "created_at" => Time.current.iso8601}
+        next unless MAX_CONTEXT_NOTES_PER_TYPE.key?(type)
+        next if notes.any? { |note| context_note_type(note) == type && note["text"].casecmp?(text) }
+        notes << {"id" => SecureRandom.uuid, "type" => type, "text" => text, "message_id" => message.id, "created_at" => Time.current.iso8601}
       end
-      notes = notes.sort_by.with_index { |note, index| [note["message_id"].to_i, index] }.last(MAX_CONTEXT_NOTES)
+      notes = notes.sort_by.with_index { |note, index| [note["message_id"].to_i, index] }
+        .group_by { |note| context_note_type(note) }
+        .flat_map { |type, typed| typed.last(MAX_CONTEXT_NOTES_PER_TYPE.fetch(type, 0)) }
       changes = context_changes(context, notes)
       update!(context: notes)
       # recorded on the message so the conversation flow can show what each message changed
@@ -145,9 +154,13 @@ class Conversation < ApplicationRecord
   def context_changes(before, after)
     before_ids = before.map { |note| note["id"] }
     after_ids = after.map { |note| note["id"] }
-    removed = before.reject { |note| after_ids.include?(note["id"]) }.map { |note| {"op" => "remove", "text" => note["text"]} }
-    added = after.reject { |note| before_ids.include?(note["id"]) }.map { |note| {"op" => "add", "text" => note["text"]} }
+    removed = before.reject { |note| after_ids.include?(note["id"]) }.map { |note| {"op" => "remove", "type" => context_note_type(note), "text" => note["text"]} }
+    added = after.reject { |note| before_ids.include?(note["id"]) }.map { |note| {"op" => "add", "type" => context_note_type(note), "text" => note["text"]} }
     removed + added
+  end
+
+  def context_note_type(note)
+    note["type"].presence || DEFAULT_CONTEXT_NOTE_TYPE
   end
 
   def set_default_language

@@ -1,5 +1,6 @@
 import clsx from "clsx";
 import { defineMessages, FormattedMessage, useIntl } from "react-intl";
+import { useQuery } from '@tanstack/react-query';
 
 import type { DocumentPreviewItem } from "@customTypes/data-source-item";
 import type { Document } from "@customTypes/document";
@@ -9,6 +10,8 @@ import type { Source } from "@customTypes/source";
 import { getDocumentEmbedUrl } from "@helpers/document";
 import { getSourceTypeIcon } from "@helpers/source";
 
+import { fetchAbout } from '@services/AboutService';
+
 import Icon from '@ui-components/layout/Icon';
 import MetaList from "@ui-components/layout/MetaList";
 import ParsedText from "@ui-components/layout/ParsedText";
@@ -17,6 +20,7 @@ import MarkdownPreview from '@components/MarkdownPreview';
 
 import styles from './DocumentPreviewModal.module.css';
 import DocumentSummary from './DocumentSummary';
+import EditableUrl from './EditableUrl';
 import PreviewDetails from './PreviewDetails';
 import PreviewDetailsDate from './PreviewDetailsDate';
 import PreviewModalBase from "./PreviewModalBase";
@@ -38,6 +42,7 @@ type DocumentPreviewModalProps = {
   source?: Source | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onSavePublicUrl?: (publicUrl: string) => Promise<void>;
   onSaveSummary?: (summary: string) => Promise<void>;
   onTogglePause?: () => void;
   onTogglePriorityTier?: () => void;
@@ -51,6 +56,7 @@ const DocumentPreviewModal = ({
   source,
   open,
   onOpenChange,
+  onSavePublicUrl,
   onSaveSummary,
   onTogglePause,
   onTogglePriorityTier,
@@ -59,6 +65,7 @@ const DocumentPreviewModal = ({
   priorityTier,
 }: DocumentPreviewModalProps) => {
   const intl = useIntl();
+  const { data: about } = useQuery({ queryKey: ['/about'], queryFn: fetchAbout });
   const showEmbed = (document?.document_type === 'blog_post' || document?.document_type === 'rss_entry') ? 'content' : 'embed';
 
   if (!document) return null;
@@ -174,11 +181,34 @@ const DocumentPreviewModal = ({
     </PreviewDetails>
   );
 
-  const topDetails = document.external_url && (
-    <MetaList.Item icon={<Icon id="link" />}>
-      <a target="_blank" href={document.external_url} title={document.external_url} rel="noreferrer">
-        {document.external_url}
-      </a>
+  const topDetails = onSavePublicUrl && 'public_url' in document && (
+    <MetaList.Item icon={<Icon id="link" />} breakList>
+      <EditableUrl
+        value={document.public_url}
+        onSave={onSavePublicUrl}
+        maxLength={about?.max_public_url_length}
+        addLabel={
+          <FormattedMessage
+            id="documentPreviewModal.addPublicUrl"
+            defaultMessage="Add a publicly available URL for this document’s content."
+            description="Shown in place of the public URL of a document when it has none; starts editing it"
+          />
+        }
+        addHelp={
+          <FormattedMessage
+            id="documentPreviewModal.addPublicUrlHelp"
+            defaultMessage="Add a URL end-users will see when requesting “Show more” in chatbot messages and topic notifications."
+            description="Tooltip on the button that adds a public URL to a document; explains who sees it"
+          />
+        }
+        editHelp={
+          <FormattedMessage
+            id="documentPreviewModal.editPublicUrlHelp"
+            defaultMessage="Edit the URL end-users will see when requesting “Show more” in chatbot messages and topic notifications."
+            description="Tooltip on the button that edits the public URL of a document; explains who sees it"
+          />
+        }
+      />
     </MetaList.Item>
   );
 

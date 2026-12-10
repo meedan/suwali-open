@@ -1,0 +1,12 @@
+<% if @inviter_name.present? %>
+<p><%= t('mailer_hub_invitation_body', inviter_name: content_tag(:strong, @inviter_name), hub_name: content_tag(:strong, @hub_name)).html_safe %></p>
+<% else %>
+<p><%= t('mailer_hub_invitation_body_no_inviter', hub_name: content_tag(:strong, @hub_name)).html_safe %></p>
+<% end %>
+
+<p><a href="<%= @invitation_url %>" target="_blank" rel="noopener noreferrer" style="color: #7857FF;"><%= t('mailer_hub_invitation_action') %></a></p>
+
+<p><%= t('mailer_hub_invitation_link_fallback') %><br>
+<a href="<%= @invitation_url %>" target="_blank" rel="noopener noreferrer" style="color: #7857FF;"><%= @invitation_url %></a></p>
+
+<p><%= t('mailer_hub_invitation_expiry', days: @expires_in_days) %></p>

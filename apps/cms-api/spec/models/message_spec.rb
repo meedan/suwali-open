@@ -690,18 +690,18 @@ RSpec.describe Message, type: :model do
       create(:message, :outgoing, conversation: conversation, metadata: {answerable: true, document_ids_cited: [cited]})
     end
 
-    it "returns true when a cited document comes from a public source" do
-      document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+    it "returns true when a cited document has a public_url" do
+      document = create(:document, :with_public_url, source: create(:source, hub: hub, source_type: :uploaded_files))
       expect(message_citing(document).has_public_source_documents?).to be(true)
     end
 
-    it "returns false when the cited document comes from a non-public source" do
-      document = create(:document, source: create(:source, hub: hub, source_type: :google_drive_folder))
+    it "returns false when the cited document has no public_url" do
+      document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed), public_url: nil)
       expect(message_citing(document).has_public_source_documents?).to be(false)
     end
 
-    it "returns false when the cited public-source document is inactive" do
-      document = create(:document, source: create(:source, hub: hub, source_type: :website), active: false)
+    it "returns false when the cited document with a public_url is inactive" do
+      document = create(:document, :with_public_url, source: create(:source, hub: hub), active: false)
       expect(message_citing(document).has_public_source_documents?).to be(false)
     end
 
@@ -766,7 +766,7 @@ RSpec.describe Message, type: :model do
     end
 
     def message_citing_public_document(metadata)
-      document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      document = create(:document, :with_public_url, source: create(:source, hub: hub))
       cited = Base64.encode64("Document/#{document.id}")
       create(:message, :outgoing, conversation: conversation, metadata: metadata.merge(document_ids_cited: [cited]))
     end
@@ -781,8 +781,8 @@ RSpec.describe Message, type: :model do
       expect(message.interactive_buttons).to be_nil
     end
 
-    it "returns nil when answerable is true but there are no public source documents" do
-      document = create(:document, source: create(:source, hub: hub, source_type: :google_drive_folder))
+    it "returns nil when answerable is true but no cited document has a public_url" do
+      document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed), public_url: nil)
       cited = Base64.encode64("Document/#{document.id}")
       message = create(:message, :outgoing, conversation: conversation, metadata: {answerable: true, document_ids_cited: [cited]})
       expect(message.interactive_buttons).to be_nil
@@ -844,8 +844,8 @@ RSpec.describe Message, type: :model do
       expect(template[:button_payloads]).to eq(["see_sources_#{message.id}", "unsubscribe_#{health.id}_#{climate.id}"])
     end
 
-    it "includes the document's URL in the content parameter when available" do
-      document = create(:document, source: create(:source, hub: hub), metadata: {"url" => "https://example.com/article"})
+    it "includes the document's public_url in the content parameter when available" do
+      document = create(:document, source: create(:source, hub: hub), public_url: "https://example.com/article", metadata: {"url" => "https://example.com/internal"})
       topic = hub.topics.create!(name: "Climate")
       message = create(:message, :outgoing, conversation: conversation, state: :topic_notification,
         metadata: {"notification_topic_id" => topic.id})
@@ -857,8 +857,8 @@ RSpec.describe Message, type: :model do
     end
 
     it "drops the URL from the content parameter when it would overflow the template body limit" do
-      long_url = "https://example.com/#{"a" * 1000}"
-      document = create(:document, source: create(:source, hub: hub), metadata: {"url" => long_url})
+      long_url = "https://example.com/".ljust(Document::MAX_PUBLIC_URL_LENGTH, "a")
+      document = create(:document, source: create(:source, hub: hub), public_url: long_url)
       topic = hub.topics.create!(name: "Climate")
       message = create(:message, :outgoing, conversation: conversation, state: :topic_notification,
         metadata: {"notification_topic_id" => topic.id})

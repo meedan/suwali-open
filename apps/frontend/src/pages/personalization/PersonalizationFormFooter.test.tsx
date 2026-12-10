@@ -54,6 +54,14 @@ describe('PersonalizationFormFooter', () => {
     expect(screen.getByRole('button', { name: 'Discard changes' })).toBeInTheDocument();
   });
 
+  it('names a secondary action of its own', () => {
+    const onSecondary = vi.fn();
+    renderFooter({ secondaryAction: { label: 'Keep Standard' }, onSecondary });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep Standard' }));
+    expect(onSecondary).toHaveBeenCalled();
+  });
+
   it('disables saving when there is nothing to save, and while submitting', () => {
     const { unmount } = renderFooter({ canSave: false });
     expect(screen.getByRole('button', { name: 'Save thing' })).toBeDisabled();

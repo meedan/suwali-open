@@ -8,10 +8,11 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.core.circuit import LLMCircuitBreaker
-from app.core.config import Config
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.context_notes import LOCATION, notes_of_type
+from app.core.llm_config import create_chat_model
 from app.core.llm_retry import ainvoke_with_output_retry
 from app.core.output_parsing import strict_format_instructions
+from app.core.settings import Settings, current_settings
 from app.services import language
 from app.services.router.extractor import get_entity_extractor
 from app.services.router.models import (
@@ -27,6 +28,7 @@ from app.services.router.models import (
 )
 from app.services.router.prompts import (
     ELECTION_RESULTS_DETECTION,
+    ELECTION_SYNTHESIS_RULE,
     INTENT_CLASSIFICATION,
     LOCATION_ONLY_REPLY,
     METAQUESTION,
@@ -63,9 +65,38 @@ def location_verdict_pending(result: ClassificationResult, context: QueryContext
     """
     return (
         result.intent == QueryIntent.QUESTION
-        and bool(context.location_gate_enabled)
-        and not context.conversation_context
+        and LOCATION in context.hub_tuning.required_context
+        and not notes_of_type(context.conversation_context, LOCATION)
     )
+
+
+def election_steps(context: QueryContext) -> str:
+    """Steps 1.6 and 1.7 of the classification prompt, only for a hub with election guardrails on.
+
+    Off, the two output fields keep their defaults and build_result_from_llm ignores them, so the
+    prompt does not describe the steps at all.
+    """
+    if not context.hub_tuning.election_guardrails:
+        return ""
+    return f"{VOTE_RECOMMENDATION_DETECTION}\n\n{ELECTION_RESULTS_DETECTION}\n\n"
+
+
+def election_clauses(context: QueryContext) -> dict[str, str]:
+    """The shared instructions that act on the two election verdicts, empty without the flag like the steps.
+
+    Left in, a flag-off hub would still be told to empty the sources and skip decomposition and synthesis
+    on an election question, verdicts build_result_from_llm then ignores.
+    """
+    if not context.hub_tuning.election_guardrails:
+        return {"election_noop_clause": "", "election_decomposition_noop_clause": "", "election_synthesis_rule": ""}
+    return {
+        "election_noop_clause": ' OR is_vote_recommendation is true OR election_question_kind is "vote_outcome"',
+        "election_decomposition_noop_clause": (
+            ", OR `classification.is_vote_recommendation` is true,"
+            ' OR `classification.election_question_kind` is "vote_outcome"'
+        ),
+        "election_synthesis_rule": f"\n{ELECTION_SYNTHESIS_RULE}",
+    }
 
 
 def _compound_query_prefers_llm_classifier(query: str) -> bool:
@@ -175,7 +206,7 @@ class LLMClassificationOutput(BaseModel):
         default=False,
         description=(
             "True only when the query does nothing but say where the user is (a bare place name, abbreviation, "
-            "postcode, or any mix of city, county, state and postcode, or a statement like 'I live in Nairobi'), "
+            "postcode, or any mix of city, district, region and postcode, or a statement like 'I live in Nairobi'), "
             "with a greeting at most. False when it also asks or requests anything."
         ),
     )
@@ -323,11 +354,7 @@ You are a query routing assistant. Your task is to:
 
 {METAQUESTION}
 
-{VOTE_RECOMMENDATION_DETECTION}
-
-{ELECTION_RESULTS_DETECTION}
-
-{USER_LOCATION_DEPENDENCE}
+{{election_steps}}{USER_LOCATION_DEPENDENCE}
 
 {LOCATION_ONLY_REPLY}
 
@@ -347,7 +374,7 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
 
 ## Instructions
 - First determine is_question, then is_speak_to_person / is_purchase_subscribe, then is_role_description, then is_metaquestion, then is_vote_recommendation, then election_question_kind, then needs_user_location, then is_location_only, then is_synthesis
-- If is_question is false OR is_speak_to_person is true OR is_purchase_subscribe is true OR is_role_description is true OR is_metaquestion is true OR is_vote_recommendation is true OR election_question_kind is "vote_outcome": set sources to [] and confidences to []
+- If is_question is false OR is_speak_to_person is true OR is_purchase_subscribe is true OR is_role_description is true OR is_metaquestion is true{{election_noop_clause}}: set sources to [] and confidences to []
 - Otherwise: select ONE or MORE sources, assign confidence scores (0.0-1.0)
 - internal_kb should ALWAYS be included with at least 0.3 confidence for organization-related queries
 - For factual entity queries, include yago with high confidence
@@ -357,15 +384,14 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
 {{output_format}}
 """
 
-    def __init__(self) -> None:
-        self.config = Config()
-        self.llm_config = LLMConfig()
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or current_settings()
         self._compiled_structured = [re.compile(p, re.IGNORECASE) for p in self.STRUCTURED_KB_PATTERNS]
         self._compiled_domain = [re.compile(p, re.IGNORECASE) for p in self.DOMAIN_SPECIFIC_PATTERNS]
         self._compiled_non_question = [re.compile(p, re.IGNORECASE) for p in self.NON_QUESTION_PATTERNS]
         self._compiled_speak_to_person = [re.compile(p, re.IGNORECASE) for p in self.SPEAK_TO_PERSON_PATTERNS]
         self._compiled_purchase_subscribe = [re.compile(p, re.IGNORECASE) for p in self.PURCHASE_SUBSCRIBE_PATTERNS]
-        self._entity_extractor = get_entity_extractor(self.config.yago_entity_extractor)
+        self._entity_extractor = get_entity_extractor(self.settings.hub.yago_entity_extractor)
 
     def is_non_question(self, query: str) -> bool:
         return any(p.match(query.strip()) for p in self._compiled_non_question)
@@ -604,11 +630,15 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
         return script if script in cls.KNOWN_SCRIPTS else None
 
     @staticmethod
-    def build_result_from_llm(query: str, result: LLMClassificationOutput) -> ClassificationResult:
+    def build_result_from_llm(
+        query: str, result: LLMClassificationOutput, election_guardrails: bool = False
+    ) -> ClassificationResult:
         """Translate an LLMClassificationOutput into a ClassificationResult.
 
         Shared by the standalone classifier and the unified classifier-decomposer so the
         routing / temporal / synthesis / metaquestion mapping stays in one place.
+        election_guardrails is the hub flag: off, a vote or outcome verdict is ignored and the query
+        stays a question.
         """
         message_language = QueryClassifier._parse_llm_language(result)
         message_script = QueryClassifier._parse_llm_script(result)
@@ -668,9 +698,9 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
                 message_script=message_script,
             )
 
-        # a request to pick a candidate, party, or side is refused before retrieval: the generator and
-        # judge rules against recommending are a second layer, not the only one
-        if result.is_vote_recommendation:
+        # election guardrails only: a request to pick a candidate, party, or side is refused before retrieval.
+        # the generator and judge rules against recommending are a second layer, not the only one
+        if election_guardrails and result.is_vote_recommendation:
             logger.debug("LLM classified query as vote_recommendation")
             return ClassificationResult(
                 intent=QueryIntent.VOTE_RECOMMENDATION,
@@ -682,7 +712,7 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
             )
 
         # refused before retrieval so an outcome is never reported, even when a hub's sources contain it
-        if result.election_question_kind == "vote_outcome":
+        if election_guardrails and result.election_question_kind == "vote_outcome":
             logger.debug("LLM classified query as election_results")
             return ClassificationResult(
                 intent=QueryIntent.ELECTION_RESULTS,
@@ -744,7 +774,7 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
         )
         output_format = strict_format_instructions(parser)
 
-        model = create_chat_model(self.llm_config.llm_classifier, self.llm_config)
+        model = create_chat_model(self.settings.llm.llm_classifier, self.settings.llm)
 
         try:
             result: LLMClassificationOutput = await ainvoke_with_output_retry(
@@ -753,6 +783,8 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
                     "today": date.today().isoformat(),
                     "hub_id": context.hub_id,
                     "language": context.detected_language or "unknown",
+                    "election_steps": election_steps(context),
+                    **election_clauses(context),
                     "output_format": output_format,
                 },
                 prompt=prompt,
@@ -766,7 +798,7 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
                     f"LLM classification returned a degenerate payload "
                     f"(fields present: {sorted(result.model_fields_set)}); degrading to fallback routing"
                 )
-            return self.build_result_from_llm(query, result)
+            return self.build_result_from_llm(query, result, election_guardrails=context.hub_tuning.election_guardrails)
 
         except Exception as e:
             logger.opt(exception=sys.exc_info()).error(f"LLM classification failed: {e}")

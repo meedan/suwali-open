@@ -60,14 +60,24 @@ paths:
                       type: string
                       nullable: true
                       format: date-time
-                    invite_code:
+                    trial_deletion_due_at:
                       type: string
                       nullable: true
+                      format: date-time
+                      description: When an expired free trial will be deleted; null
+                        for hubs whose trial hasn't expired
                     created_at:
                       type: string
                       format: date-time
                     users_count:
                       type: integer
+                    pending_invitations_count:
+                      type: integer
+                      description: Invitations nobody has accepted yet whose link
+                        still works
+                    expired_invitations_count:
+                      type: integer
+                      description: Invitations nobody accepted before their link expired
                     active_external_users_count:
                       type: integer
                     max_messages:
@@ -133,9 +143,6 @@ paths:
                     type: string
                     nullable: true
                     format: date-time
-                  invite_code:
-                    type: string
-                    nullable: true
                   created_at:
                     type: string
                     format: date-time
@@ -200,7 +207,7 @@ paths:
       security:
       - bearerAuth: []
       description: Super admin only endpoint to retrieve a single hub with all plan/usage
-        data and conversation activity timestamps.
+        data, conversation activity timestamps and milestone dates.
       parameters:
       - name: id
         in: path
@@ -220,6 +227,9 @@ paths:
                     type: integer
                   name:
                     type: string
+                  profile_picture_url:
+                    type: string
+                    nullable: true
                   organization_name:
                     type: string
                     nullable: true
@@ -233,14 +243,18 @@ paths:
                     type: string
                     nullable: true
                     format: date-time
-                  invite_code:
-                    type: string
-                    nullable: true
                   created_at:
                     type: string
                     format: date-time
                   users_count:
                     type: integer
+                  pending_invitations_count:
+                    type: integer
+                    description: Invitations nobody has accepted yet whose link still
+                      works
+                  expired_invitations_count:
+                    type: integer
+                    description: Invitations nobody accepted before their link expired
                   active_external_users_count:
                     type: integer
                   max_messages:
@@ -264,6 +278,32 @@ paths:
                     type: string
                     nullable: true
                     format: date-time
+                  milestones:
+                    type: object
+                    description: When the hub first reached each step, read from the
+                      audit log; null for one not reached yet
+                    properties:
+                      source_added_at:
+                        type: string
+                        nullable: true
+                        format: date-time
+                      second_editor_joined_at:
+                        type: string
+                        nullable: true
+                        format: date-time
+                      messaging_connected_at:
+                        type: string
+                        nullable: true
+                        format: date-time
+                      converted_to_paid_at:
+                        type: string
+                        nullable: true
+                        format: date-time
+                    required:
+                    - source_added_at
+                    - second_editor_joined_at
+                    - messaging_connected_at
+                    - converted_to_paid_at
                 required:
                 - id
                 - name
@@ -277,6 +317,7 @@ paths:
                 - documents_count
                 - last_internal_conversation_at
                 - last_external_conversation_at
+                - milestones
         '403':
           description: Forbidden - Not a super admin
         '401':
@@ -322,14 +363,18 @@ paths:
                     type: string
                     nullable: true
                     format: date-time
-                  invite_code:
-                    type: string
-                    nullable: true
                   created_at:
                     type: string
                     format: date-time
                   users_count:
                     type: integer
+                  pending_invitations_count:
+                    type: integer
+                    description: Invitations nobody has accepted yet whose link still
+                      works
+                  expired_invitations_count:
+                    type: integer
+                    description: Invitations nobody accepted before their link expired
                   active_external_users_count:
                     type: integer
                   max_messages:
@@ -465,12 +510,22 @@ paths:
                     at:
                       type: string
                       format: date-time
+                    actor_id:
+                      type: integer
+                      nullable: true
+                      description: Null when no user made the change or that user
+                        no longer exists
                     actor_email:
                       type: string
                       nullable: true
                     detail:
                       type: string
                       nullable: true
+                    member_id:
+                      type: integer
+                      nullable: true
+                      description: Only present on membership events; null when the
+                        member no longer exists
                     old_plan:
                       type: string
                       nullable: true
@@ -482,8 +537,406 @@ paths:
                   required:
                   - type
                   - at
+                  - actor_id
                   - actor_email
                   - detail
+        '403':
+          description: Forbidden - Not a super admin
+        '401':
+          description: Unauthorized
+  "/api/admin/users/{id}/activity":
+    get:
+      summary: Get a user's activity timeline
+      tags:
+      - Admin
+      security:
+      - bearerAuth: []
+      description: Super admin only. Returns a chronological (newest first) timeline
+        of one user's account, hub memberships and invitations — account created,
+        email confirmed or changed, password reset requested or changed, account locked
+        or unlocked, write access granted or revoked, joining, approval, role changes
+        and removal in each hub, and invitations sent, accepted or cancelled — read
+        from the audit log. Memberships and invitations removed by a hub's deletion
+        appear as one hub_deleted event.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: User ID
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Activity timeline returned successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                    at:
+                      type: string
+                      format: date-time
+                    actor_id:
+                      type: integer
+                      nullable: true
+                      description: Null when no user made the change or that user
+                        no longer exists
+                    actor_email:
+                      type: string
+                      nullable: true
+                    detail:
+                      type: string
+                      nullable: true
+                    hub:
+                      type: object
+                      nullable: true
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                          nullable: true
+                          description: Null for a deleted hub that predates the audit
+                            log
+                        deleted:
+                          type: boolean
+                      required:
+                      - id
+                      - name
+                      - deleted
+                  required:
+                  - type
+                  - at
+                  - actor_id
+                  - actor_email
+                  - detail
+                  - hub
+        '403':
+          description: Forbidden - Not a super admin
+        '401':
+          description: Unauthorized
+  "/api/admin/hubs/{id}/invitations":
+    get:
+      summary: List a hub's pending invitations
+      tags:
+      - Admin
+      security:
+      - bearerAuth: []
+      description: Super admin only. Returns the hub's invitations that nobody has
+        accepted yet, expired ones included, newest first.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Hub ID
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Pending invitations returned successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                    email:
+                      type: string
+                    role:
+                      type: string
+                      enum:
+                      - editor
+                      - admin
+                    invited_by:
+                      type: object
+                      nullable: true
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                          nullable: true
+                        email:
+                          type: string
+                    expires_at:
+                      type: string
+                      format: date-time
+                    expired:
+                      type: boolean
+                    created_at:
+                      type: string
+                      format: date-time
+                    user_id:
+                      type: integer
+                      nullable: true
+                      description: The account with the invited email address, when
+                        one exists
+                  required:
+                  - id
+                  - email
+                  - role
+                  - invited_by
+                  - expires_at
+                  - expired
+                  - created_at
+                  - user_id
+        '403':
+          description: Forbidden - Not a super admin
+        '401':
+          description: Unauthorized
+  "/api/admin/users/{id}":
+    get:
+      summary: Get a user's account details, hubs, and invitations
+      tags:
+      - Admin
+      security:
+      - bearerAuth: []
+      description: Super admin only. Returns one user's account state, every hub membership,
+        and every invitation sent to their email address in any hub, accepted ones
+        included.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: User ID
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: User details returned successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  email:
+                    type: string
+                  profile_picture_url:
+                    type: string
+                    nullable: true
+                  created_at:
+                    type: string
+                    format: date-time
+                  confirmed:
+                    type: boolean
+                  confirmation_sent_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  unconfirmed_email:
+                    type: string
+                    nullable: true
+                    description: A new email address waiting for confirmation
+                  locked_until:
+                    type: string
+                    format: date-time
+                    nullable: true
+                    description: When an active sign-in lock, set after too many failed
+                      attempts, lifts on its own
+                  failed_attempts:
+                    type: integer
+                    description: Failed sign-in attempts since the last successful
+                      sign-in
+                  last_login_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  last_active_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  password_changed_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  super_admin:
+                    type: boolean
+                  admin_write_access:
+                    type: boolean
+                  milestones:
+                    type: object
+                    description: When the user first reached each step from invitation
+                      to using Suwali; null for steps not reached
+                    properties:
+                      invited_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                        description: Only when an invitation came before the account
+                      account_created_at:
+                        type: string
+                        format: date-time
+                      email_confirmed_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      joined_hub_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                        description: When their first membership was approved
+                      asked_chatbot_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                        description: Their first message to the chatbot
+                    required:
+                    - invited_at
+                    - account_created_at
+                    - email_confirmed_at
+                    - joined_hub_at
+                    - asked_chatbot_at
+                  memberships:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        hub:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            deletion_requested_at:
+                              type: string
+                              format: date-time
+                              nullable: true
+                          required:
+                          - id
+                          - name
+                          - deletion_requested_at
+                        role:
+                          type: string
+                          enum:
+                          - editor
+                          - admin
+                        approved:
+                          type: boolean
+                        joined_via_invitation:
+                          type: boolean
+                        created_at:
+                          type: string
+                          format: date-time
+                      required:
+                      - id
+                      - hub
+                      - role
+                      - approved
+                      - joined_via_invitation
+                      - created_at
+                  invitations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        hub:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                          required:
+                          - id
+                          - name
+                        email:
+                          type: string
+                        role:
+                          type: string
+                          enum:
+                          - editor
+                          - admin
+                        invited_by:
+                          type: object
+                          nullable: true
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                              nullable: true
+                            email:
+                              type: string
+                        expires_at:
+                          type: string
+                          format: date-time
+                        expired:
+                          type: boolean
+                        accepted_at:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        created_at:
+                          type: string
+                          format: date-time
+                      required:
+                      - id
+                      - hub
+                      - email
+                      - role
+                      - invited_by
+                      - expires_at
+                      - expired
+                      - accepted_at
+                      - created_at
+                required:
+                - id
+                - name
+                - email
+                - created_at
+                - confirmed
+                - locked_until
+                - failed_attempts
+                - super_admin
+                - admin_write_access
+                - milestones
+                - memberships
+                - invitations
+        '404':
+          description: User not found
+        '403':
+          description: Forbidden - Not a super admin
+        '401':
+          description: Unauthorized
+    delete:
+      summary: Delete an unconfirmed or hubless user
+      tags:
+      - Admin
+      security:
+      - bearerAuth: []
+      description: Super admin only. Permanently deletes a user account, but only
+        if the user has not yet confirmed their email address or is not a member of
+        any hub.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: User ID
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: User deleted successfully
+        '422':
+          description: User has confirmed their account and is a member of a hub
+        '404':
+          description: User not found
         '403':
           description: Forbidden - Not a super admin
         '401':
@@ -633,6 +1086,150 @@ paths:
                 required:
                 - data
                 - pagination
+        '403':
+          description: Forbidden - Not a super admin
+        '401':
+          description: Unauthorized
+  "/api/admin/users":
+    get:
+      summary: Search users
+      tags:
+      - Admin
+      security:
+      - bearerAuth: []
+      description: Super admin only endpoint that returns a page of users, newest
+        first, optionally filtered by a search term matched against email and name.
+      parameters:
+      - name: q
+        in: query
+        required: false
+        description: Case-insensitive text to find in the user's email or name
+        schema:
+          type: string
+      - name: page
+        in: query
+        required: false
+        description: Page number, starting at 1; defaults to the last page
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        required: false
+        description: Users per page, from 1 to 100 (default 100)
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Users returned successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                        email:
+                          type: string
+                        profile_picture_url:
+                          type: string
+                          nullable: true
+                        created_at:
+                          type: string
+                          format: date-time
+                        confirmed:
+                          type: boolean
+                        last_active_at:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        hubs:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: integer
+                              name:
+                                type: string
+                            required:
+                            - id
+                            - name
+                      required:
+                      - id
+                      - name
+                      - email
+                      - profile_picture_url
+                      - created_at
+                      - confirmed
+                      - last_active_at
+                      - hubs
+                  pagination:
+                    type: object
+                    properties:
+                      current_page:
+                        type: integer
+                      per_page:
+                        type: integer
+                      total_pages:
+                        type: integer
+                      total_count:
+                        type: integer
+                    required:
+                    - current_page
+                    - per_page
+                    - total_pages
+                    - total_count
+                required:
+                - data
+                - pagination
+        '403':
+          description: Forbidden - Not a super admin
+        '401':
+          description: Unauthorized
+  "/api/admin/message-reports/by-hub":
+    get:
+      summary: Count message reports by hub
+      tags:
+      - Admin
+      security:
+      - bearerAuth: []
+      description: Super admin only endpoint that counts message reports in each hub,
+        most reported first.
+      parameters:
+      - name: since
+        in: query
+        schema:
+          type: string
+          format: date-time
+        required: false
+        description: Only count reports made at or after this time
+      responses:
+        '200':
+          description: Report counts returned successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    hub_id:
+                      type: integer
+                    hub_name:
+                      type: string
+                    count:
+                      type: integer
+                  required:
+                  - hub_id
+                  - hub_name
+                  - count
         '403':
           description: Forbidden - Not a super admin
         '401':
@@ -954,30 +1551,174 @@ paths:
           description: Forbidden - Not a super admin
         '401':
           description: Unauthorized
-  "/api/admin/users/{id}":
-    delete:
-      summary: Delete an unconfirmed or hubless user
+  "/api/admin/hubs/churned":
+    get:
+      summary: List churned hubs
       tags:
       - Admin
       security:
       - bearerAuth: []
-      description: Super admin only. Permanently deletes a user account, but only
-        if the user has not yet confirmed their email address or is not a member of
-        any hub.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        description: User ID
-        schema:
-          type: integer
+      description: Super admin only. Hubs hard-deleted while still on a free plan,
+        most recently deleted first, read from the audit log.
       responses:
         '200':
-          description: User deleted successfully
-        '422':
-          description: User has confirmed their account and is a member of a hub
-        '404':
-          description: User not found
+          description: Churned hubs returned successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    hub_id:
+                      type: integer
+                    hub_name:
+                      type: string
+                    organization_name:
+                      type: string
+                      nullable: true
+                    plan_at_deletion:
+                      type: string
+                    created_at:
+                      type: string
+                      format: date-time
+                    deleted_at:
+                      type: string
+                      format: date-time
+                  required:
+                  - hub_id
+                  - hub_name
+                  - organization_name
+                  - plan_at_deletion
+                  - created_at
+                  - deleted_at
+        '403':
+          description: Forbidden - Not a super admin
+        '401':
+          description: Unauthorized
+  "/api/admin/totals":
+    get:
+      summary: Platform totals for reporting
+      tags:
+      - Admin
+      security:
+      - bearerAuth: []
+      description: Super admin only. Counts hubs, organizations, and end-users for
+        a period, including those of hubs since deleted, plus questions and end-user
+        messages in hubs that still exist, read back from the audit log. Without from
+        and to, every total is all time. end_users counts end-users by their first
+        contact, so a period gives the new end-users in it; end_users_reached counts
+        those who messaged in the period.
+      parameters:
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date-time
+        required: false
+        description: Start of the period
+      - name: to
+        in: query
+        schema:
+          type: string
+          format: date-time
+        required: false
+        description: End of the period; defaults to now
+      responses:
+        '200':
+          description: Totals returned successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hubs:
+                    type: object
+                    description: Hubs created in the period, split by whether they
+                      still exist
+                    properties:
+                      created:
+                        type: integer
+                      active:
+                        type: integer
+                      deleted:
+                        type: integer
+                    required:
+                    - created
+                    - active
+                    - deleted
+                  organizations:
+                    type: object
+                    description: Organizations created in the period, and how many
+                      still have a hub
+                    properties:
+                      created:
+                        type: integer
+                      active:
+                        type: integer
+                    required:
+                    - created
+                    - active
+                  end_users:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      by_platform:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                    required:
+                    - total
+                    - by_platform
+                  end_users_reached:
+                    type: object
+                    nullable: true
+                    description: End-users of hubs that still exist who messaged since
+                      from; only given when the period ends now
+                    properties:
+                      total:
+                        type: integer
+                      by_platform:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                    required:
+                    - total
+                    - by_platform
+                  questions:
+                    type: object
+                    description: Questions end-users asked in the period that the
+                      chatbot gave an answered verdict on; hubs that still exist only
+                    properties:
+                      total:
+                        type: integer
+                      answered:
+                        type: integer
+                      unanswered:
+                        type: integer
+                    required:
+                    - total
+                    - answered
+                    - unanswered
+                  end_user_messages:
+                    type: integer
+                    description: Messages end-users sent in the period; hubs that
+                      still exist only
+                  end_users_counted_since:
+                    type: string
+                    format: date-time
+                    nullable: true
+                    description: When the audit log began; end-users of hubs deleted
+                      before then can't be counted
+                required:
+                - hubs
+                - organizations
+                - end_users
+                - end_users_reached
+                - questions
+                - end_user_messages
+                - end_users_counted_since
         '403':
           description: Forbidden - Not a super admin
         '401':
@@ -1030,6 +1771,13 @@ paths:
                         type: integer
                       conversations:
                         type: integer
+                      end_user_conversations:
+                        type: integer
+                        description: Conversations with end-users on a messaging platform
+                      internal_conversations:
+                        type: integer
+                        description: Conversations hub members had with their chatbot
+                          in Suwali
                       users:
                         type: integer
                       external_users:
@@ -1038,52 +1786,30 @@ paths:
                         type: integer
                       messages:
                         type: integer
-                      hubs_all_time:
+                      end_user_messages:
                         type: integer
-                        description: Every hub ever created, including hard-deleted
-                          ones
-                      hubs_churned:
+                        description: Messages end-users sent
+                      chatbot_messages:
                         type: integer
-                        description: Hubs hard-deleted while still on a free plan
+                        description: 'Messages chatbots sent to end-users: answers,
+                          notifications, and status messages'
+                      internal_messages:
+                        type: integer
+                        description: Messages in hub members' conversations with their
+                          chatbot in Suwali
                     required:
                     - hubs
                     - sources
                     - conversations
+                    - end_user_conversations
+                    - internal_conversations
                     - users
                     - external_users
                     - documents
                     - messages
-                    - hubs_all_time
-                    - hubs_churned
-                  churned_hubs:
-                    type: array
-                    description: Hubs hard-deleted while still on a free plan, most-recently-deleted
-                      first
-                    items:
-                      type: object
-                      properties:
-                        hub_id:
-                          type: integer
-                        hub_name:
-                          type: string
-                        organization_name:
-                          type: string
-                          nullable: true
-                        plan_at_deletion:
-                          type: string
-                        created_at:
-                          type: string
-                          format: date-time
-                        deleted_at:
-                          type: string
-                          format: date-time
-                      required:
-                      - hub_id
-                      - hub_name
-                      - organization_name
-                      - plan_at_deletion
-                      - created_at
-                      - deleted_at
+                    - end_user_messages
+                    - chatbot_messages
+                    - internal_messages
                   documents_by_sync_status:
                     type: array
                     items:
@@ -1165,7 +1891,6 @@ paths:
                       - deleted
                 required:
                 - global_counts
-                - churned_hubs
                 - documents_by_sync_status
                 - messages_by_state
                 - questions_by_answered
@@ -1215,6 +1940,32 @@ paths:
                   deleted_at:
                     type: string
                     format: date-time
+                  milestones:
+                    type: object
+                    description: When the hub first reached each step, read from the
+                      audit log; null for one not reached yet
+                    properties:
+                      source_added_at:
+                        type: string
+                        nullable: true
+                        format: date-time
+                      second_editor_joined_at:
+                        type: string
+                        nullable: true
+                        format: date-time
+                      messaging_connected_at:
+                        type: string
+                        nullable: true
+                        format: date-time
+                      converted_to_paid_at:
+                        type: string
+                        nullable: true
+                        format: date-time
+                    required:
+                    - source_added_at
+                    - second_editor_joined_at
+                    - messaging_connected_at
+                    - converted_to_paid_at
                   activity:
                     type: array
                     items:
@@ -1251,6 +2002,7 @@ paths:
                 - plan_at_deletion
                 - created_at
                 - deleted_at
+                - milestones
                 - activity
         '403':
           description: Forbidden - Not a super admin
@@ -2245,6 +2997,112 @@ paths:
                   description: Whether the user is trusted
               required:
               - trusted_user
+  "/api/hubs/{hub_id}/invitations":
+    get:
+      summary: Lists a hub's pending invitations, expired ones included (admins only)
+      tags:
+      - HubInvitation
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: hub_id
+        in: path
+        description: Hub ID
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Pending invitations, newest first
+        '403':
+          description: The user is not an admin of the hub
+    post:
+      summary: Invites someone by email; inviting an email with a pending invitation
+        renews it (admins only)
+      tags:
+      - HubInvitation
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: hub_id
+        in: path
+        description: Hub ID
+        required: true
+        schema:
+          type: string
+      responses:
+        '201':
+          description: Invitation created and emailed
+        '422':
+          description: Invalid email or role, or the person is already a member
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                invitation:
+                  type: object
+                  properties:
+                    email:
+                      type: string
+                    role:
+                      type: string
+                      enum:
+                      - editor
+                      - admin
+                      description: Defaults to editor
+                  required:
+                  - email
+  "/api/hubs/{hub_id}/invitations/{id}/resend":
+    post:
+      summary: Renews an invitation's link and expiry and emails it again (admins
+        only)
+      tags:
+      - HubInvitation
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: hub_id
+        in: path
+        description: Hub ID
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        description: Invitation ID
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Invitation renewed and emailed
+        '404':
+          description: No pending invitation with this ID in the hub
+  "/api/hubs/{hub_id}/invitations/{id}":
+    delete:
+      summary: Revokes an invitation (admins only)
+      tags:
+      - HubInvitation
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: hub_id
+        in: path
+        description: Hub ID
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        description: Invitation ID
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Invitation revoked
   "/api/hubs/{hub_id}/memberships":
     post:
       summary: Request to join a hub (creates a pending membership)
@@ -2440,6 +3298,11 @@ paths:
       summary: Updates a hub
       tags:
       - Hub
+      description: 'Hub admins update tuning with a JSON body instead, so values keep
+        their types: {"hub": {"tuning": {"recency_first": true, "election_guardrails":
+        false, "required_context": ["location"], "recency_window_days": 90, "max_content_age_days":
+        730, "answer_length": "short"}}}. Keys left out keep their values; null unsets
+        recency_window_days and max_content_age_days.'
       security:
       - bearerAuth: []
       parameters:
@@ -2479,27 +3342,6 @@ paths:
                 hub[bot_attributes][tone]:
                   type: string
                   example: advocate
-  "/api/hubs/{id}/refresh-invite-code":
-    patch:
-      summary: Refreshes the invite code of a hub
-      tags:
-      - Hub
-      security:
-      - bearerAuth: []
-      parameters:
-      - name: id
-        in: path
-        description: Hub ID
-        required: true
-        schema:
-          type: string
-      responses:
-        '200':
-          description: Invite code refreshed
-        '401':
-          description: Unauthorized
-        '404':
-          description: Hub not found
   "/api/hubs/{id}/statistics":
     get:
       summary: Returns statistics of a hub
@@ -2594,6 +3436,28 @@ paths:
           description: Unauthorized
         '404':
           description: Hub not found
+  "/api/hubs/{id}/tuning-suggestions":
+    get:
+      summary: Returns the suggested tuning of a hub, with its reasons and documents
+        per month
+      tags:
+      - Hub
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        description: Hub ID
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Tuning suggestions
+        '403':
+          description: Not a hub admin
+        '401':
+          description: Unauthorized
   "/api/hubs/{id}/questions-ranking":
     get:
       summary: Returns the end-user questions ranking of a hub
@@ -2691,6 +3555,44 @@ paths:
           description: Hub not found
         '422':
           description: Invalid scenario or no personalization configured
+  "/api/hubs/{id}/tuning-preview":
+    post:
+      summary: Answers a question with the hub's tuning, optionally overridden by
+        unsaved values; nothing is saved
+      tags:
+      - Hub
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        description: Hub ID
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Answer generated with the unsaved tuning
+        '400':
+          description: Knowledge Service failed
+        '422':
+          description: Blank question or invalid tuning
+        '403':
+          description: Not a hub admin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                question:
+                  type: string
+                tuning:
+                  type: object
+                  description: Tuning keys to preview instead of the saved ones; omitted
+                    keys keep their saved values
+              required:
+              - question
   "/api/hubs/joinable":
     get:
       summary: Lists up to 5 hubs the current user is joinable to join
@@ -2703,6 +3605,56 @@ paths:
           description: List of joinable hubs
         '401':
           description: Unauthorized
+  "/api/invitations/lookup":
+    post:
+      summary: Describes the invitation an emailed token belongs to; no sign-in needed
+      tags:
+      - Invitation
+      parameters: []
+      responses:
+        '200':
+          description: The invited email and role, the hub, who sent it, and whether
+            the email already has an account
+        '404':
+          description: Unknown, expired or already accepted invitation
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+                  description: The token from the invitation email
+              required:
+              - token
+  "/api/invitations/accept":
+    post:
+      summary: Accepts an invitation for the signed-in user, whose email must be the
+        invited one
+      tags:
+      - Invitation
+      security:
+      - bearerAuth: []
+      parameters: []
+      responses:
+        '200':
+          description: Membership created or approved, with the user's hubs
+        '403':
+          description: Signed in with a different email than the invited one
+        '404':
+          description: Unknown, expired or already accepted invitation
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+                  description: The token from the invitation email
+              required:
+              - token
   "/api/message-clusters/{id}/messages":
     get:
       summary: Returns a cluster's messages and their bot reply
@@ -3648,14 +4600,15 @@ paths:
                     password_confirmation:
                       type: string
                       example: foobar123@
-                    invite_code:
+                    invitation_token:
                       type: string
-                      example: ABC123
+                      description: Token from an invitation email. The email must
+                        be the invited one; the account is then confirmed and joins
+                        the hub
                   required:
                   - email
                   - password
                   - password_confirmation
-                  - invite_code
               required:
               - user
   "/api/resends":
@@ -3681,7 +4634,7 @@ paths:
       parameters: []
       responses:
         '200':
-          description: Logged in successfully
+          description: Signed in successfully
         '401':
           description: Invalid request
       requestBody:
@@ -3713,7 +4666,7 @@ paths:
       - bearerAuth: []
       responses:
         '200':
-          description: Logged out successfully
+          description: Signed out successfully
   "/api/sources":
     post:
       summary: Creates a source

@@ -4,7 +4,6 @@ import { useNavigate, useParams } from "react-router";
 import type { ConversationFrom } from "@customTypes/conversation";
 
 import { getLastPath } from "@helpers/lastPath";
-import { getUserFallback } from "@helpers/user";
 
 import { useSession } from "@root/SessionContext";
 
@@ -61,11 +60,11 @@ const ConversationTypeSelector = () => {
           className={styles.toggleGroupItem}
           iconLeft={
             <Avatar
-              editor
-              iconLayout
+              kind="hub"
+              size="xsmall"
+              stroke
               name={hub?.name}
               picture={hub?.profile_picture_url}
-              fallback={hub?.name.substring(0, 1)}
             />
           }
           value="team"
@@ -82,11 +81,11 @@ const ConversationTypeSelector = () => {
           className={styles.toggleGroupItem}
           iconLeft={
             <Avatar
-              editor
-              iconLayout
+              size="xsmall"
+              stroke
               name={user?.name}
+              email={user?.email}
               picture={user?.profile_picture_url}
-              fallback={getUserFallback(user?.name, user?.email)}
             />
           }
           value="me"

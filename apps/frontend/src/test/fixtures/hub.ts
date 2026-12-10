@@ -7,7 +7,6 @@ export const buildHub = (overrides: Partial<Hub> = {}): Hub => {
     id,
     name: 'Test Hub',
     plan: 'free',
-    invite_code: 'abc123',
     contribution_code: 'contrib123',
     contribution_workflow_mode: 'direct',
     contribution_audience: 'trusted_end_users',

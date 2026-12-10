@@ -1,0 +1,47 @@
+.slider {
+  align-items: center;
+  block-size: 20px;
+  display: flex;
+  position: relative;
+  touch-action: none;
+  user-select: none;
+}
+
+.track {
+  background-color: var(--button-background-color);
+  block-size: 4px;
+  border-radius: var(--border-radius-2);
+  flex: 1;
+  position: relative;
+}
+
+.range {
+  background-color: var(--border-color-chart);
+  block-size: 100%;
+  border-radius: var(--border-radius-2);
+  position: absolute;
+}
+
+.thumb {
+  background-color: var(--background-color-bg0);
+  block-size: 16px;
+  border: 2px solid var(--color-purple-67);
+  border-radius: var(--border-radius-circle);
+  cursor: grab;
+  display: block;
+  inline-size: 16px;
+  transition: var(--hover-transition);
+
+  &:hover {
+    background-color: var(--color-purple-10);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-purple-67);
+    outline-offset: 2px;
+  }
+
+  &:active {
+    cursor: grabbing;
+  }
+}

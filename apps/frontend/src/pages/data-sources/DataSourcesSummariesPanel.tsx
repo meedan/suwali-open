@@ -6,8 +6,6 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import type { Notebook } from '@customTypes/notebook';
 
-import { getUserFallback } from '@helpers/user';
-
 import { unpublishNotebook } from '@services/NotebooksService';
 import { fetchPublishedSummaries } from '@services/SourcesService';
 
@@ -97,10 +95,10 @@ const NotebookRow: React.FC<NotebookRowProps> = React.memo(({ nb, density, onPre
       {nb.summary_updated_by ? (
         <span>
           <Avatar
-            editor
+            stroke
             picture={nb.summary_updated_by?.profile_picture_url}
             name={nb.summary_updated_by?.name}
-            fallback={getUserFallback(nb.summary_updated_by?.name, nb.summary_updated_by?.email)}
+            email={nb.summary_updated_by?.email}
           />
           <span>{nb.summary_updated_by?.name || nb.summary_updated_by?.email}</span>
         </span>

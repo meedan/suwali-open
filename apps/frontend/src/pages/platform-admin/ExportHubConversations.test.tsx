@@ -59,13 +59,6 @@ describe('ExportHubConversations', () => {
     vi.clearAllMocks();
   });
 
-  it('links back to the admin dashboard', () => {
-    vi.mocked(fetchLatestBulkConversationExport).mockResolvedValue(null);
-    renderPage();
-
-    expect(screen.getByRole('link', { name: 'Admin dashboard' })).toHaveAttribute('href', '/platform-admin');
-  });
-
   it('asks for a hub before anything can be exported', () => {
     renderPage('/platform-admin/export-hub-conversations');
 

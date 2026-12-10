@@ -1,12 +1,9 @@
 class HubActivityService
+  include AuditLogQueries
+
   # A chronological, curated timeline for one hub — key lifecycle signals scoped to a single hub
   # and returned as discrete events. Deliberately not a raw audit-log dump: most field-level changes
   # (message content, contribution edits, etc.) are noise for "what happened to this hub."
-  #
-  # Every query against an audit.*_log table caps at MAX_ROWS_PER_QUERY, ordered newest-first, so a
-  # single hub with an unusually long history can't return an unbounded result set.
-  MAX_ROWS_PER_QUERY = 1000
-
   def initialize(hub_id)
     @hub_id = hub_id
   end
@@ -15,10 +12,16 @@ class HubActivityService
     events = hub_created_events + hub_deleted_events + plan_changed_events + deletion_requested_events +
       membership_events + source_events + document_first_synced_events + messaging_events +
       trial_dates_changed_events + custom_limits_events + feature_flag_events + trial_emails_toggled_events
-    emails = emails_by_user_id(events.flat_map { |event| event.values_at("actor_id", "member_id") }.compact.uniq)
+    users = audit_users(events.flat_map { |event| event.values_at("actor_id", "member_id") })
     events.each do |event|
-      event["actor_email"] = emails[event.delete("actor_id")]
-      event["detail"] = emails[event.delete("member_id")] if event.key?("member_id")
+      actor = users[event["actor_id"]]
+      event["actor_id"] = actor&.fetch(:id)
+      event["actor_email"] = actor&.fetch(:email)
+      next unless event.key?("member_id")
+
+      member = users[event["member_id"]]
+      event["member_id"] = member&.fetch(:id)
+      event["detail"] = member&.fetch(:email)
     end
     events.sort_by { |event| event["at"] }.reverse
   end
@@ -27,41 +30,25 @@ class HubActivityService
 
   attr_reader :hub_id
 
-  # Every audit.*_log row already carries who made the change, in log_user_id (set from the
-  # request's audit.current_user_id session var) — nullable for background jobs, console use, and
-  # rows predating the audit system.
   def with_actor(rows, type:, detail_key: nil)
     rows.map do |row|
       {
         "type" => type,
         "at" => row["at"],
-        "actor_id" => row["log_user_id"].to_i,
+        "actor_id" => audit_actor_id(row),
         "detail" => detail_key ? row[detail_key] : nil
       }
     end
   end
 
-  def emails_by_user_id(user_ids)
-    ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT DISTINCT ON (new_data->>'id') new_data->>'id' AS user_id, new_data->>'email' AS email
-         FROM audit.users_log WHERE operation = 'INSERT' AND new_data->>'id' IN (?)
-         ORDER BY new_data->>'id', log_timestamp DESC",
-        user_ids.map(&:to_s)
-      ])
-    ).each_with_object({}) { |row, hash| hash[row["user_id"].to_i] = row["email"] }
-  end
-
   def hub_created_events
-    rows = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT (new_data->>'created_at')::timestamp AS at, log_user_id
-         FROM audit.hubs_log
-         WHERE operation = 'INSERT' AND new_data->>'id' = ?
-         ORDER BY (new_data->>'created_at')::timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    rows = audit_rows(
+      "SELECT (new_data->>'created_at')::timestamp AS at, log_user_id
+       FROM audit.hubs_log
+       WHERE operation = 'INSERT' AND new_data->>'id' = ?
+       ORDER BY (new_data->>'created_at')::timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
     with_actor(rows, type: "hub_created")
   end
@@ -70,30 +57,26 @@ class HubActivityService
   # reversible "flagged for deletion" step). No other timestamp exists for a DELETE row, so this
   # keeps log_timestamp — same as membership_removed, source_removed, etc.
   def hub_deleted_events
-    rows = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT log_timestamp AS at, log_user_id
-         FROM audit.hubs_log
-         WHERE operation = 'DELETE' AND old_data->>'id' = ?
-         ORDER BY log_timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    rows = audit_rows(
+      "SELECT log_timestamp AS at, log_user_id
+       FROM audit.hubs_log
+       WHERE operation = 'DELETE' AND old_data->>'id' = ?
+       ORDER BY log_timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
     with_actor(rows, type: "hub_deleted")
   end
 
   def plan_changed_events
-    rows = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT (new_data->>'updated_at')::timestamp AS at, log_user_id, old_data->>'plan' AS old_plan, new_data->>'plan' AS new_plan
-         FROM audit.hubs_log
-         WHERE operation = 'UPDATE' AND new_data->>'id' = ?
-         AND old_data->>'plan' IS DISTINCT FROM new_data->>'plan'
-         ORDER BY (new_data->>'updated_at')::timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    rows = audit_rows(
+      "SELECT (new_data->>'updated_at')::timestamp AS at, log_user_id, old_data->>'plan' AS old_plan, new_data->>'plan' AS new_plan
+       FROM audit.hubs_log
+       WHERE operation = 'UPDATE' AND new_data->>'id' = ?
+       AND old_data->>'plan' IS DISTINCT FROM new_data->>'plan'
+       ORDER BY (new_data->>'updated_at')::timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
     rows.map do |row|
       old_plan = Hub.plans.key(row["old_plan"].to_i)
@@ -101,7 +84,7 @@ class HubActivityService
       {
         "type" => "plan_changed",
         "at" => row["at"],
-        "actor_id" => row["log_user_id"].to_i,
+        "actor_id" => audit_actor_id(row),
         "detail" => "#{old_plan} → #{new_plan}",
         "old_plan" => old_plan,
         "new_plan" => new_plan
@@ -110,16 +93,14 @@ class HubActivityService
   end
 
   def deletion_requested_events
-    rows = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT (new_data->>'updated_at')::timestamp AS at, log_user_id
-         FROM audit.hubs_log
-         WHERE operation = 'UPDATE' AND new_data->>'id' = ?
-         AND old_data->>'deletion_requested_at' IS NULL AND new_data->>'deletion_requested_at' IS NOT NULL
-         ORDER BY (new_data->>'updated_at')::timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    rows = audit_rows(
+      "SELECT (new_data->>'updated_at')::timestamp AS at, log_user_id
+       FROM audit.hubs_log
+       WHERE operation = 'UPDATE' AND new_data->>'id' = ?
+       AND old_data->>'deletion_requested_at' IS NULL AND new_data->>'deletion_requested_at' IS NOT NULL
+       ORDER BY (new_data->>'updated_at')::timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
     with_actor(rows, type: "deletion_requested")
   end
@@ -129,25 +110,21 @@ class HubActivityService
   # and created_at is what the rest of the admin UI already treats as ground truth. DELETE events
   # have no such column, so those keep log_timestamp — see membership_rows_to_events etc. below.
   def membership_events
-    added = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT (new_data->>'created_at')::timestamp AS at, log_user_id, new_data->>'user_id' AS user_id
-         FROM audit.hub_memberships_log
-         WHERE operation = 'INSERT' AND new_data->>'hub_id' = ?
-         ORDER BY (new_data->>'created_at')::timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    added = audit_rows(
+      "SELECT (new_data->>'created_at')::timestamp AS at, log_user_id, new_data->>'user_id' AS user_id
+       FROM audit.hub_memberships_log
+       WHERE operation = 'INSERT' AND new_data->>'hub_id' = ?
+       ORDER BY (new_data->>'created_at')::timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
-    removed = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT log_timestamp AS at, log_user_id, old_data->>'user_id' AS user_id
-         FROM audit.hub_memberships_log
-         WHERE operation = 'DELETE' AND old_data->>'hub_id' = ?
-         ORDER BY log_timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    removed = audit_rows(
+      "SELECT log_timestamp AS at, log_user_id, old_data->>'user_id' AS user_id
+       FROM audit.hub_memberships_log
+       WHERE operation = 'DELETE' AND old_data->>'hub_id' = ?
+       ORDER BY log_timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
     membership_rows_to_events(added, "membership_added") + membership_rows_to_events(removed, "membership_removed")
   end
@@ -157,34 +134,30 @@ class HubActivityService
       {
         "type" => type,
         "at" => row["at"],
-        "actor_id" => row["log_user_id"].to_i,
+        "actor_id" => audit_actor_id(row),
         "member_id" => row["user_id"].to_i
       }
     end
   end
 
   def source_events
-    added = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT (new_data->>'created_at')::timestamp AS at, log_user_id, new_data->>'name' AS name, (new_data->>'source_type')::int AS source_type
-         FROM audit.sources_log
-         WHERE operation = 'INSERT' AND new_data->>'hub_id' = ?
-         AND COALESCE(new_data->>'preloaded', 'false') = 'false'
-         ORDER BY (new_data->>'created_at')::timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    added = audit_rows(
+      "SELECT (new_data->>'created_at')::timestamp AS at, log_user_id, new_data->>'name' AS name, (new_data->>'source_type')::int AS source_type
+       FROM audit.sources_log
+       WHERE operation = 'INSERT' AND new_data->>'hub_id' = ?
+       AND COALESCE(new_data->>'preloaded', 'false') = 'false'
+       ORDER BY (new_data->>'created_at')::timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
-    removed = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT log_timestamp AS at, log_user_id, old_data->>'name' AS name, (old_data->>'source_type')::int AS source_type
-         FROM audit.sources_log
-         WHERE operation = 'DELETE' AND old_data->>'hub_id' = ?
-         AND COALESCE(old_data->>'preloaded', 'false') = 'false'
-         ORDER BY log_timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    removed = audit_rows(
+      "SELECT log_timestamp AS at, log_user_id, old_data->>'name' AS name, (old_data->>'source_type')::int AS source_type
+       FROM audit.sources_log
+       WHERE operation = 'DELETE' AND old_data->>'hub_id' = ?
+       AND COALESCE(old_data->>'preloaded', 'false') = 'false'
+       ORDER BY log_timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
     source_rows_to_events(added, "source_added") + source_rows_to_events(removed, "source_removed")
   end
@@ -194,7 +167,7 @@ class HubActivityService
       {
         "type" => type,
         "at" => row["at"],
-        "actor_id" => row["log_user_id"].to_i,
+        "actor_id" => audit_actor_id(row),
         "detail" => [row["name"], Source.source_types.key(row["source_type"])].compact.join(" – ")
       }
     end
@@ -211,56 +184,48 @@ class HubActivityService
     source_ids = hub_source_ids
     return [] if source_ids.empty?
 
-    at = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT MIN((new_data->>'updated_at')::timestamp) AS at
-         FROM audit.documents_log
-         WHERE operation IN ('INSERT', 'UPDATE')
-         AND new_data->>'sync_status' = ?
-         AND new_data->>'source_id' IN (?)",
-        Document.sync_statuses[:complete].to_s, source_ids
-      ])
+    at = audit_rows(
+      "SELECT MIN((new_data->>'updated_at')::timestamp) AS at
+       FROM audit.documents_log
+       WHERE operation IN ('INSERT', 'UPDATE')
+       AND new_data->>'sync_status' = ?
+       AND new_data->>'source_id' IN (?)",
+      Document.sync_statuses[:complete].to_s, source_ids
     ).first["at"]
 
     return [] if at.nil?
-    [{"type" => "document_first_synced", "at" => at, "actor_email" => nil, "detail" => nil}]
+    [{"type" => "document_first_synced", "at" => at, "actor_id" => nil, "detail" => nil}]
   end
 
   # Compared as text, like every other id filter in this service — to_jsonb renders a bigint as a
   # plain JSON number, so ->> gives canonical digits. Casting to bigint here would also stop an
   # expression index on this column from ever being used.
   def hub_source_ids
-    @hub_source_ids ||= ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT DISTINCT new_data->>'id' AS id
-         FROM audit.sources_log
-         WHERE operation = 'INSERT' AND new_data->>'hub_id' = ?
-         AND COALESCE(new_data->>'preloaded', 'false') = 'false'",
-        hub_id.to_s
-      ])
+    @hub_source_ids ||= audit_rows(
+      "SELECT DISTINCT new_data->>'id' AS id
+       FROM audit.sources_log
+       WHERE operation = 'INSERT' AND new_data->>'hub_id' = ?
+       AND COALESCE(new_data->>'preloaded', 'false') = 'false'",
+      hub_id.to_s
     ).map { |row| row["id"] }
   end
 
   def messaging_events
-    added = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT (new_data->>'created_at')::timestamp AS at, log_user_id, new_data->>'type' AS platform
-         FROM audit.messaging_integrations_log
-         WHERE operation = 'INSERT' AND new_data->>'hub_id' = ?
-         ORDER BY (new_data->>'created_at')::timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    added = audit_rows(
+      "SELECT (new_data->>'created_at')::timestamp AS at, log_user_id, new_data->>'type' AS platform
+       FROM audit.messaging_integrations_log
+       WHERE operation = 'INSERT' AND new_data->>'hub_id' = ?
+       ORDER BY (new_data->>'created_at')::timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
-    removed = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT log_timestamp AS at, log_user_id, old_data->>'type' AS platform
-         FROM audit.messaging_integrations_log
-         WHERE operation = 'DELETE' AND old_data->>'hub_id' = ?
-         ORDER BY log_timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    removed = audit_rows(
+      "SELECT log_timestamp AS at, log_user_id, old_data->>'type' AS platform
+       FROM audit.messaging_integrations_log
+       WHERE operation = 'DELETE' AND old_data->>'hub_id' = ?
+       ORDER BY log_timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
     messaging_rows_to_events(added, "messaging_connected") + messaging_rows_to_events(removed, "messaging_disconnected")
   end
@@ -270,7 +235,7 @@ class HubActivityService
       {
         "type" => type,
         "at" => row["at"],
-        "actor_id" => row["log_user_id"].to_i,
+        "actor_id" => audit_actor_id(row),
         "detail" => row["platform"]
       }
     end
@@ -280,19 +245,17 @@ class HubActivityService
   # together — one event per UPDATE row, describing whichever of the two actually changed, rather
   # than two separately-timestamped events for what was a single edit.
   def trial_dates_changed_events
-    rows = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT (new_data->>'updated_at')::timestamp AS at, log_user_id,
-                old_data->>'trial_started_at' AS old_start, new_data->>'trial_started_at' AS new_start,
-                old_data->>'trial_ends_at' AS old_end, new_data->>'trial_ends_at' AS new_end
-         FROM audit.hubs_log
-         WHERE operation = 'UPDATE' AND new_data->>'id' = ?
-         AND (old_data->>'trial_started_at' IS DISTINCT FROM new_data->>'trial_started_at'
-           OR old_data->>'trial_ends_at' IS DISTINCT FROM new_data->>'trial_ends_at')
-         ORDER BY (new_data->>'updated_at')::timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    rows = audit_rows(
+      "SELECT (new_data->>'updated_at')::timestamp AS at, log_user_id,
+              old_data->>'trial_started_at' AS old_start, new_data->>'trial_started_at' AS new_start,
+              old_data->>'trial_ends_at' AS old_end, new_data->>'trial_ends_at' AS new_end
+       FROM audit.hubs_log
+       WHERE operation = 'UPDATE' AND new_data->>'id' = ?
+       AND (old_data->>'trial_started_at' IS DISTINCT FROM new_data->>'trial_started_at'
+         OR old_data->>'trial_ends_at' IS DISTINCT FROM new_data->>'trial_ends_at')
+       ORDER BY (new_data->>'updated_at')::timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
     rows.map do |row|
       parts = []
@@ -305,7 +268,7 @@ class HubActivityService
       {
         "type" => "trial_dates_changed",
         "at" => row["at"],
-        "actor_id" => row["log_user_id"].to_i,
+        "actor_id" => audit_actor_id(row),
         "detail" => parts.join(", ")
       }
     end
@@ -316,33 +279,29 @@ class HubActivityService
   end
 
   def custom_limits_events
-    rows = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT (new_data->>'updated_at')::timestamp AS at, log_user_id,
-                old_data->'custom_limits' AS old_json, new_data->'custom_limits' AS new_json
-         FROM audit.hubs_log
-         WHERE operation = 'UPDATE' AND new_data->>'id' = ?
-         AND old_data->'custom_limits' IS DISTINCT FROM new_data->'custom_limits'
-         ORDER BY (new_data->>'updated_at')::timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    rows = audit_rows(
+      "SELECT (new_data->>'updated_at')::timestamp AS at, log_user_id,
+              old_data->'custom_limits' AS old_json, new_data->'custom_limits' AS new_json
+       FROM audit.hubs_log
+       WHERE operation = 'UPDATE' AND new_data->>'id' = ?
+       AND old_data->'custom_limits' IS DISTINCT FROM new_data->'custom_limits'
+       ORDER BY (new_data->>'updated_at')::timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
     jsonb_diff_events(rows, "custom_limits_changed")
   end
 
   def feature_flag_events
-    rows = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT (new_data->>'updated_at')::timestamp AS at, log_user_id,
-                old_data->'allowed_features' AS old_json, new_data->'allowed_features' AS new_json
-         FROM audit.hubs_log
-         WHERE operation = 'UPDATE' AND new_data->>'id' = ?
-         AND old_data->'allowed_features' IS DISTINCT FROM new_data->'allowed_features'
-         ORDER BY (new_data->>'updated_at')::timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    rows = audit_rows(
+      "SELECT (new_data->>'updated_at')::timestamp AS at, log_user_id,
+              old_data->'allowed_features' AS old_json, new_data->'allowed_features' AS new_json
+       FROM audit.hubs_log
+       WHERE operation = 'UPDATE' AND new_data->>'id' = ?
+       AND old_data->'allowed_features' IS DISTINCT FROM new_data->'allowed_features'
+       ORDER BY (new_data->>'updated_at')::timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
     jsonb_diff_events(rows, "feature_flag_changed")
   end
@@ -359,7 +318,7 @@ class HubActivityService
         {
           "type" => type,
           "at" => row["at"],
-          "actor_id" => row["log_user_id"].to_i,
+          "actor_id" => audit_actor_id(row),
           "detail" => "#{key}: #{old_hash[key].inspect} → #{new_hash[key].inspect}"
         }
       end
@@ -375,22 +334,20 @@ class HubActivityService
   end
 
   def trial_emails_toggled_events
-    rows = ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([
-        "SELECT (new_data->>'updated_at')::timestamp AS at, log_user_id, new_data->>'trial_emails_enabled' AS new_value
-         FROM audit.hubs_log
-         WHERE operation = 'UPDATE' AND new_data->>'id' = ?
-         AND old_data->>'trial_emails_enabled' IS DISTINCT FROM new_data->>'trial_emails_enabled'
-         ORDER BY (new_data->>'updated_at')::timestamp DESC
-         LIMIT ?",
-        hub_id.to_s, MAX_ROWS_PER_QUERY
-      ])
+    rows = audit_rows(
+      "SELECT (new_data->>'updated_at')::timestamp AS at, log_user_id, new_data->>'trial_emails_enabled' AS new_value
+       FROM audit.hubs_log
+       WHERE operation = 'UPDATE' AND new_data->>'id' = ?
+       AND old_data->>'trial_emails_enabled' IS DISTINCT FROM new_data->>'trial_emails_enabled'
+       ORDER BY (new_data->>'updated_at')::timestamp DESC
+       LIMIT ?",
+      hub_id.to_s, MAX_ROWS_PER_QUERY
     )
     rows.map do |row|
       {
         "type" => "trial_emails_toggled",
         "at" => row["at"],
-        "actor_id" => row["log_user_id"].to_i,
+        "actor_id" => audit_actor_id(row),
         "detail" => (row["new_value"] == "true") ? "Enabled" : "Disabled"
       }
     end

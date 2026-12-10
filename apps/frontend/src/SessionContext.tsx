@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 // Context provider + hook pattern: keeping these together is standard for React context patterns and won't break Fast Refresh
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -52,6 +52,7 @@ const SessionContext = createContext<{
   currentHubId: () => number | null;
   hubUnavailable: () => boolean;
   setCurrentHubId: (hubId: number | null) => Promise<void>;
+  forgetHub: (hubId: number) => Promise<void>;
   restore: () => Promise<User | null>;
   refreshUser: () => Promise<void>;
 }>({
@@ -63,6 +64,7 @@ const SessionContext = createContext<{
   currentHubId: () => null,
   hubUnavailable: () => false,
   setCurrentHubId: async () => {},
+  forgetHub: async () => {},
   restore: async () => null,
   refreshUser: async () => {},
 });
@@ -78,17 +80,30 @@ const SessionProvider = ({ children }: SessionProviderProps) => {
   const hubPath = useHubPath();
 
   const [user, setUser] = useState<User | null>(null);
+  const [discardedHubIds, setDiscardedHubIds] = useState<number[]>([]);
 
   const isLoggedIn = () => Boolean(user?.id);
 
   const urlHubId = extractHubIdFromPath(location.pathname);
-  const resolvedHubId = user ? (urlHubId ?? getStoredHubId(user.id) ?? user.hubs?.[0]?.id ?? null) : null;
+  const isUsableHubId = (hubId: number | null | undefined): hubId is number => !!hubId && !discardedHubIds.includes(hubId);
+  const storedHubId = user ? getStoredHubId(user.id) : null;
+  const defaultHubId = user?.hubs?.map(h => h.id).find(isUsableHubId) ?? null;
+  const resolvedHubId = user ? (urlHubId ?? (isUsableHubId(storedHubId) ? storedHubId : defaultHubId)) : null;
 
   const { data: fetchedHub, error: hubError } = useQuery({
     ...hubQueryOptions(resolvedHubId!),
     enabled: Boolean(resolvedHubId),
     initialData: () => resolvedHubId ? queryClient.getQueryData<Hub>([`/hubs/${resolvedHubId}`]) : undefined,
   });
+
+  // A hub the URL didn't name that has since been deleted moves on to the next hub instead of a 404 or an endless
+  // spinner; the user is refetched because their in-memory hub list may still name it
+  useEffect(() => {
+    if (!user || urlHubId !== null || resolvedHubId === null || !isUnavailableError(hubError)) return;
+    if (getStoredHubId(user.id) === resolvedHubId) storeHubId(user.id, null);
+    setDiscardedHubIds(ids => [...ids, resolvedHubId]);
+    fetchMe().then(setUser).catch(() => {});
+  }, [user, urlHubId, resolvedHubId, hubError]);
 
   // undefined = still loading, null = user has no hub
   const currentHub = (): Hub | null | undefined => {
@@ -110,7 +125,30 @@ const SessionProvider = ({ children }: SessionProviderProps) => {
     if (!user) return;
     if (hubId) {
       storeHubId(user.id, hubId);
+      setDiscardedHubIds(ids => ids.filter(id => id !== hubId));
       navigate(hubPath('/dashboard'));
+    }
+  };
+
+  // Falls back to the first hub when the stored one is gone, so a deleted hub doesn't fail the whole restore
+  const preloadHub = async (restoredUser: User) => {
+    const storedId = getStoredHubId(restoredUser.id);
+    if (storedId) {
+      try {
+        await queryClient.fetchQuery(hubQueryOptions(storedId));
+        return;
+      } catch (error) {
+        if (!isUnavailableError(error)) throw error;
+        storeHubId(restoredUser.id, null);
+      }
+    }
+
+    const firstHubId = restoredUser.hubs?.[0]?.id;
+    if (!firstHubId || firstHubId === storedId) return;
+    try {
+      await queryClient.fetchQuery(hubQueryOptions(firstHubId));
+    } catch (error) {
+      if (!isUnavailableError(error)) throw error;
     }
   };
 
@@ -121,10 +159,7 @@ const SessionProvider = ({ children }: SessionProviderProps) => {
       return user;
     } else if (localStorage.getItem('authToken')) {
       const restoredUser = await fetchMe();
-      const hubId = getStoredHubId(restoredUser.id) ?? restoredUser.hubs?.[0]?.id;
-      if (hubId) {
-        await queryClient.fetchQuery(hubQueryOptions(hubId));
-      }
+      await preloadHub(restoredUser);
       setUser(restoredUser);
       return restoredUser;
     } else {
@@ -138,12 +173,21 @@ const SessionProvider = ({ children }: SessionProviderProps) => {
     setUser(await fetchMe());
   };
 
+  const forgetHub = async (hubId: number) => {
+    if (!user) return;
+    if (getStoredHubId(user.id) === hubId) storeHubId(user.id, null);
+    queryClient.removeQueries({ queryKey: [`/hubs/${hubId}`] });
+    // Best effort, so a failed refresh doesn't report the deletion as failed; a stale hub list falls back once the hub 404s
+    await refreshUser().catch(() => {});
+  };
+
   const value = {
     user,
     currentHub,
     currentHubId,
     hubUnavailable,
     setCurrentHubId,
+    forgetHub,
     isLoggedIn,
     isSuperAdminGuest,
     restore,

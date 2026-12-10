@@ -130,6 +130,7 @@
   --background-color-cover-light: var(--color-white-60, hsl(0deg 0 100% / 0.6));
   --background-color-dialog: var(--color-white-100, hsl(0deg 0 100%));
   --background-color-dots: var(--color-gray-75, hsl(0deg 0 75%));
+  --background-color-hatch: var(--color-black-10, hsl(0deg 0 12% / 0.1));
   --background-color-input-disabled: var(--color-gray-96, hsl(0deg 0 96%));
   --background-color-input-enabled: var(--color-white-100, hsl(0deg 0 100%));
   --background-color-popup: var(--color-white-100, hsl(0deg 0 100%));
@@ -148,6 +149,7 @@
   --color-neutral: var(--color-yellow-38, hsl(37deg 58% 38%));
   --color-paused: var(--color-orange-41, hsl(25deg 82% 41%));
   --color-positive: var(--color-green-33, hsl(151deg 57% 33%));
+  --color-recommended: var(--color-purple-67, hsl(252deg 100% 67%));
   --list-item-active-background-color: hsl(251deg 100% 97%);
   --list-item-active-border-color: var(--color-purple-76, hsl(284deg 100% 76%));
   --list-item-active-text-color: var(--color-black-12, hsl(0deg 0 12%));
@@ -225,6 +227,7 @@
   --background-color-cover-light: var(--color-black-60, hsl(0deg 0 12% / 0.6));
   --background-color-dialog: var(--color-black-12, hsl(0deg 0 12%));
   --background-color-dots: var(--color-black-8, hsl(210deg 10% 8%));
+  --background-color-hatch: var(--color-white-10, hsl(0deg 0 100% / 0.1));
   --background-color-input-disabled: var(--color-black-21, hsl(0deg 0 21%));
   --background-color-input-enabled: var(--color-black-12, hsl(0deg 0 12%));
   --background-color-popup: var(--color-black-21, hsl(0deg 0 21%));
@@ -243,6 +246,7 @@
   --color-neutral: var(--color-yellow-69, hsl(45deg 100% 69%));
   --color-paused: var(--color-orange-59, hsl(25deg 100% 59%));
   --color-positive: var(--color-green-68, hsl(92deg 43% 68%));
+  --color-recommended: var(--color-purple-76, hsl(284deg 100% 76%));
   --list-item-active-background-color: var(--color-purple-10, hsl(252deg 100% 67% / 0.1));
   --list-item-active-border-color: var(--color-purple-76, hsl(284deg 100% 76%));
   --list-item-active-text-color: var(--color-purple-76, hsl(284deg 100% 76%));

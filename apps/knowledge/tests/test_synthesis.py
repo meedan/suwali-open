@@ -1,15 +1,15 @@
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
 from app.core.constants import (
-    ANSWER_TARGET_MAX_CHARS,
     CITED_SOURCES_CLOSE,
     CITED_SOURCES_OPEN,
     SOURCE_DOCUMENT_TAG,
+    AnswerLength,
 )
-from app.models.chat import ChatRequest, ErrorType
+from app.models.chat import ChatRequest, ErrorType, HubTuning
 from app.services.router.models import (
     ClassificationResult,
     KnowledgeSource,
@@ -67,6 +67,7 @@ def topical_classification() -> ClassificationResult:
 class TestHandleSynthesis:
     """Test the synthesis/digest pipeline in RAGRouter."""
 
+    @pytest.mark.parametrize("answer_length", ["short", "long"])
     @patch("app.services.router.rag_router.AnswerJudge")
     @patch("app.services.router.rag_router.Summarizer")
     @patch("app.services.router.rag_router.Retriever")
@@ -74,11 +75,9 @@ class TestHandleSynthesis:
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_synthesis_happy_path(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_errors: MagicMock,
@@ -89,8 +88,11 @@ class TestHandleSynthesis:
         mock_answer_judge_cls: MagicMock,
         chat_request: ChatRequest,
         synthesis_classification: ClassificationResult,
+        answer_length: AnswerLength,
     ) -> None:
         from app.services.router.rag_router import RAGRouter
+
+        chat_request.hub_tuning = HubTuning(answer_length=answer_length)
 
         mock_config_instance = MagicMock()
         mock_config_instance.router_enable_internal_kb = False
@@ -99,7 +101,7 @@ class TestHandleSynthesis:
         mock_config_instance.router_parallel_execution = False
         mock_config_instance.router_unified_classifier_decomposer = False
         mock_config_instance.summarizer_max_input_chars = 50000
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=("en", 0.99))
         mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
@@ -143,10 +145,11 @@ class TestHandleSynthesis:
                 "Recovery efforts underway in Jackson.",
             ],
             request_sources=True,
-            target_max_chars=ANSWER_TARGET_MAX_CHARS,
+            answer_length=answer_length,
             topical=False,
             language="en",
             request="What happened this week?",
+            llm_config=ANY,
         )
 
     @patch("app.services.router.rag_router.AnswerJudge")
@@ -156,11 +159,9 @@ class TestHandleSynthesis:
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_synthesis_summarizer_falls_back_to_hub_default_language(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_errors: MagicMock,
@@ -193,7 +194,7 @@ class TestHandleSynthesis:
         mock_config_instance.router_unified_classifier_decomposer = False
         mock_config_instance.summarizer_max_input_chars = 50000
         mock_config_instance.topic_extraction_enabled = False
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=(None, 0.0))
         mock_language.detect_message = AsyncMock(return_value=None)
@@ -231,11 +232,9 @@ class TestHandleSynthesis:
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_synthesis_emits_status_stream_updates(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_errors: MagicMock,
@@ -258,7 +257,7 @@ class TestHandleSynthesis:
         mock_config_instance.router_unified_classifier_decomposer = False
         mock_config_instance.summarizer_max_input_chars = 50000
         mock_config_instance.topic_extraction_enabled = False
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=("en", 0.99))
         mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
@@ -299,11 +298,9 @@ class TestHandleSynthesis:
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_synthesis_no_chunks_returns_no_answer(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_errors: MagicMock,
@@ -321,7 +318,7 @@ class TestHandleSynthesis:
         mock_config_instance.router_use_llm_classifier = True
         mock_config_instance.router_parallel_execution = False
         mock_config_instance.router_unified_classifier_decomposer = False
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=("en", 0.99))
         mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
@@ -352,11 +349,9 @@ class TestHandleSynthesis:
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_synthesis_metadata_populated(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_errors: MagicMock,
@@ -377,7 +372,7 @@ class TestHandleSynthesis:
         mock_config_instance.router_parallel_execution = False
         mock_config_instance.router_unified_classifier_decomposer = False
         mock_config_instance.summarizer_max_input_chars = 50000
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=("en", 0.99))
         mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
@@ -419,11 +414,9 @@ class TestHandleSynthesis:
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_synthesis_populates_document_ids_cited(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_errors: MagicMock,
@@ -444,7 +437,7 @@ class TestHandleSynthesis:
         mock_config_instance.router_parallel_execution = False
         mock_config_instance.router_unified_classifier_decomposer = False
         mock_config_instance.summarizer_max_input_chars = 50000
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=("en", 0.99))
         mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
@@ -488,11 +481,9 @@ class TestHandleSynthesis:
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_synthesis_rejects_markup_leakage_with_no_answer(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_errors: MagicMock,
@@ -513,7 +504,7 @@ class TestHandleSynthesis:
         mock_config_instance.router_parallel_execution = False
         mock_config_instance.router_unified_classifier_decomposer = False
         mock_config_instance.summarizer_max_input_chars = 50000
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=("en", 0.99))
         mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
@@ -550,11 +541,9 @@ class TestHandleSynthesis:
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_synthesis_allows_markup_when_context_is_about_markup(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_errors: MagicMock,
@@ -580,7 +569,7 @@ class TestHandleSynthesis:
         mock_config_instance.router_parallel_execution = False
         mock_config_instance.router_unified_classifier_decomposer = False
         mock_config_instance.summarizer_max_input_chars = 50000
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=("en", 0.99))
         mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
@@ -627,11 +616,9 @@ class TestHandleSynthesis:
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_topical_summary_routes_through_topical_retriever(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_errors: MagicMock,
@@ -653,7 +640,7 @@ class TestHandleSynthesis:
         mock_config_instance.router_parallel_execution = False
         mock_config_instance.router_unified_classifier_decomposer = False
         mock_config_instance.summarizer_max_input_chars = 50000
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=("en", 0.99))
         mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
@@ -714,11 +701,9 @@ class TestHandleNonQuestion:
     @patch("app.services.router.rag_router.create_chat_model")
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_non_question_returns_conversational_reply(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_language: MagicMock,
@@ -729,7 +714,7 @@ class TestHandleNonQuestion:
         mock_config_instance = MagicMock()
         mock_config_instance.router_enable_internal_kb = False
         mock_config_instance.router_enable_yago = False
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=("en", 0.99))
         mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
@@ -760,11 +745,9 @@ class TestHandleNonQuestion:
     @patch("app.services.router.rag_router.create_chat_model")
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_non_question_llm_failure_returns_fallback(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_language: MagicMock,
@@ -775,7 +758,7 @@ class TestHandleNonQuestion:
         mock_config_instance = MagicMock()
         mock_config_instance.router_enable_internal_kb = False
         mock_config_instance.router_enable_yago = False
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=("en", 0.99))
         mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
@@ -798,11 +781,9 @@ class TestHandleNonQuestion:
     @patch("app.services.router.rag_router.create_chat_model")
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_non_question_spanish_reply_does_not_overwrite_detected_language(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_language: MagicMock,
@@ -815,7 +796,7 @@ class TestHandleNonQuestion:
         mock_config_instance = MagicMock()
         mock_config_instance.router_enable_internal_kb = False
         mock_config_instance.router_enable_yago = False
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=("en", 0.55))
         mock_language.detect_message = AsyncMock(return_value=("en", 0.55))
@@ -854,11 +835,9 @@ class TestLanguageFillFromAnswer:
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_synthesis_does_not_overwrite_detected_language_from_spanish_answer(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_errors: MagicMock,
@@ -888,7 +867,7 @@ class TestLanguageFillFromAnswer:
         mock_config_instance.router_parallel_execution = False
         mock_config_instance.router_unified_classifier_decomposer = False
         mock_config_instance.summarizer_max_input_chars = 50000
-        mock_config.return_value = mock_config_instance
+        mock_config.return_value.hub = mock_config_instance
 
         mock_language.detect = AsyncMock(return_value=("en", 0.55))
         mock_language.detect_message = AsyncMock(return_value=("en", 0.55))

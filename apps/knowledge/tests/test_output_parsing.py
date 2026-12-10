@@ -8,8 +8,15 @@ from app.core.output_parsing import (
     _strip_reasoning_tags,
     is_truncated_completion,
     loads_merging_duplicate_keys,
+    strip_citation_markers,
     strip_reasoning,
 )
+
+
+def test_strip_citation_markers() -> None:
+    answer = "PJ chose the bass for Steve Harris. \ue200cite\ue202turn0\ue201 He saw him.\ue200cite\ue202turn1\ue201"
+    assert strip_citation_markers(answer) == "PJ chose the bass for Steve Harris. He saw him."
+    assert strip_citation_markers("Cut off \ue200cite\ue202turn") == "Cut off"
 
 
 class TestRejectTruncatedCompletion:
@@ -206,6 +213,24 @@ class TestTrailingCommaRepair:
         assert loads_merging_duplicate_keys('{"a": [1,], "b": 2,}') == {"a": [1], "b": 2}
 
 
+class TestInvalidEscapeRepair:
+    def test_prod_glossary_markdown_escape_in_name(self) -> None:
+        """Regression: glossary model copied a markdown escape from the document into a name (prod, Dec 2026)."""
+        text = '{"entities": [{"name": "Example\\.org", "label": "Software", "aliases": ["Programs \\& Events"]}]}'
+        result = loads_merging_duplicate_keys(text)
+        assert result == {"entities": [{"name": "Example.org", "label": "Software", "aliases": ["Programs & Events"]}]}
+
+    def test_escaped_underscore_dropped(self) -> None:
+        assert loads_merging_duplicate_keys('{"a": "snake\\_case"}') == {"a": "snake_case"}
+
+    def test_valid_escapes_preserved(self) -> None:
+        text = '{"a": "quote \\" slash \\\\ newline \\n unicode \\u00e9", "b": "x\\.y"}'
+        assert loads_merging_duplicate_keys(text) == {"a": 'quote " slash \\ newline \n unicode \u00e9', "b": "x.y"}
+
+    def test_combined_with_trailing_comma(self) -> None:
+        assert loads_merging_duplicate_keys('{"a": ["x\\.y",],}') == {"a": ["x.y"]}
+
+
 class TestRepairGarbledJson:
     def test_duplicate_keys_canonicalized(self) -> None:
         message = AIMessage(content='{"a": {"x": 1}, "a": {"y": 2}}')
@@ -227,6 +252,10 @@ class TestRepairGarbledJson:
         result = _repair_garbled_json(message)
         assert ",]" not in result.content
         assert result.content == '{"a": [1, 2], "b": 3}'
+
+    def test_invalid_escape_canonicalized(self) -> None:
+        message = AIMessage(content='{"a": "x\\.y"}')
+        assert _repair_garbled_json(message).content == '{"a": "x.y"}'
 
     def test_non_json_content_passes_through(self) -> None:
         message = AIMessage(content="not json at all")

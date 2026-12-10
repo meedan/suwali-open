@@ -1,322 +1,142 @@
-import clsx from 'clsx';
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { defineMessages, FormattedMessage, useIntl } from "react-intl";
-import { useQueries } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
-import type { User } from "@customTypes/user";
-
-import { getUserFallback } from "@helpers/user";
-
-import { approveMembership, fetchHub, fetchHubEditors, removeEditor, updateInviteCode, updateMembershipRole } from "@services/HubService";
+import { fetchHubEditors, fetchHubInvitations } from "@services/HubService";
 
 import { useSession } from "@root/SessionContext";
 
-import { useToast } from "@hooks/useToast";
+import { useCan } from "@hooks/useCapabilities";
 
-import Button from '@ui-components/input/Button';
-import { Select, SelectItem } from '@ui-components/input/SelectInput';
-import Avatar from "@ui-components/layout/Avatar";
-import Icon from '@ui-components/layout/Icon';
+import { ToggleGroup, ToggleGroupItem } from '@ui-components/input/ToggleGroup';
+import EmptyState from '@ui-components/layout/EmptyState';
 
 import { Can } from "@components/Can";
-import CopyToClipboardButton from '@components/CopyToClipboardButton';
 
-import ConfirmDeleteMembershipModal from "./ConfirmDeleteMembershipModal";
+import InvitationList from './InvitationList';
+import InvitePeopleForm from './InvitePeopleForm';
+import MembershipList from './MembershipList';
 import styles from './Team.module.css';
 
 const messages = defineMessages({
-  removeEditorSuccess: {
-    id: 'global.editorsremoveSuccess',
-    defaultMessage: 'Editor removed successfully.',
-    description: 'Message shown in a toast when an editor is removed successfully',
-  },
-  removeEditorError: {
-    id: 'global.editorsremoveError',
-    defaultMessage: 'There was an error removing the editor. Please try again.',
-    description: 'Message shown in a toast when there is an error removing an editor',
-  },
-  updateCodeSuccess: {
-    id: 'global.editorscodeUpdateSuccess',
-    defaultMessage: 'Invite code updated successfully.',
-    description: 'Message shown in a toast when the invite code is updated successfully',
-  },
-  updateCodeError: {
-    id: 'global.editorscodeUpdateError',
-    defaultMessage: 'There was an error updating the invite code. Please try again.',
-    description: 'Message shown in a toast when there is an error updating the invite code',
-  },
-  updateRoleSuccess: {
-    id: 'global.editorsroleUpdateSuccess',
-    defaultMessage: 'Role updated successfully.',
-    description: 'Message shown in a toast when a role is updated successfully',
-  },
-  updateRoleError: {
-    id: 'global.editorsroleUpdateError',
-    defaultMessage: 'There was an error updating the role. Please try again.',
-    description: 'Message shown in a toast when there is an error updating a role',
-  },
-  approveMembershipSuccess: {
-    id: 'team.approveMembershipSuccess',
-    defaultMessage: 'Membership approved successfully.',
-    description: 'Message shown in a toast when a membership is approved successfully',
-  },
-  approveMembershipError: {
-    id: 'team.approveMembershipError',
-    defaultMessage: 'There was an error approving the membership. Please try again.',
-    description: 'Message shown in a toast when there is an error approving a membership',
-  },
-  inviteCodeCopied: {
-    id: 'team.inviteCodeCopied',
-    defaultMessage: 'Invite code copied to clipboard',
-    description: 'Toast shown when the invite code is copied to the clipboard',
+  groupsLabel: {
+    id: 'team.groupsLabel',
+    defaultMessage: 'Show people',
+    description: 'Accessible label of the choice between the Team lists: members, requests to join, and invitations',
   },
 });
 
+type Group = 'members' | 'requests' | 'invitations';
+
 const Team = () => {
   const intl = useIntl();
-  const { toast } = useToast();
-  const session = useSession();
-  const hubId = session.currentHubId();
-  const userId = session.user?.id;
-  const [membershipToDeleteId, setMembershipToDeleteId] = useState<number | null>(null);
+  const hubId = useSession().currentHubId();
+  const canInvite = useCan('INVITE_MEMBERS').allowed;
+  const [chosenGroup, setChosenGroup] = useState<Group | null>(null);
 
-  const [hubQuery, teamQuery] = useQueries({
-    queries: [
-      { queryKey: [`/hubs/${hubId}`], queryFn: () => fetchHub(hubId!), enabled: Boolean(hubId) },
-      { queryKey: [`/hubs/${hubId}/memberships`], queryFn: () => fetchHubEditors(hubId!), enabled: Boolean(hubId) },
-    ],
+  const teamQuery = useQuery({
+    queryKey: [`/hubs/${hubId}/memberships`],
+    queryFn: () => fetchHubEditors(hubId!),
+    enabled: Boolean(hubId),
+  });
+  // Only admins can see invitations; the server refuses everyone else
+  const { data: invitations = [] } = useQuery({
+    queryKey: [`/hubs/${hubId}/invitations`],
+    queryFn: () => fetchHubInvitations(hubId!),
+    enabled: Boolean(hubId) && canInvite,
   });
 
-  const team = useMemo(() => teamQuery.data || [], [teamQuery.data]);
+  const memberships = teamQuery.data ?? [];
+  const members = memberships.filter(membership => membership.approved);
+  const requests = memberships.filter(membership => !membership.approved);
 
-  const handleApproveMembership = async (membershipId: number) => {
-    try {
-      await approveMembership(hubId!, membershipId);
-      toast('success', intl.formatMessage(messages.approveMembershipSuccess));
-      teamQuery.refetch();
-    } catch {
-      toast('error', intl.formatMessage(messages.approveMembershipError));
-    }
-  };
-
-  const handleRoleChange = async (membershipId: number, newRole: 'admin' | 'editor') => {
-    try {
-      await updateMembershipRole(hubId!, membershipId, newRole);
-      toast('success', intl.formatMessage(messages.updateRoleSuccess));
-      teamQuery.refetch();
-    } catch {
-      toast('error', intl.formatMessage(messages.updateRoleError));
-    }
-  };
-
-  const handleRemoveEditor = async () => {
-    try {
-      await removeEditor(hubId!, membershipToDeleteId!);
-      toast('success', intl.formatMessage(messages.removeEditorSuccess));
-      teamQuery.refetch();
-    } catch {
-      toast('error', intl.formatMessage(messages.removeEditorError));
-    }
-  };
-
-  const handleUpdateInviteCode = async () => {
-    try {
-      await updateInviteCode(hubId!);
-      toast('success', intl.formatMessage(messages.updateCodeSuccess));
-      hubQuery.refetch();
-    } catch {
-      toast('error', intl.formatMessage(messages.updateCodeError));
-    }
-  };
+  // Opens on requests when someone is waiting to be let in, as the settings dialog announces, and on members
+  // otherwise. Chosen once, when the team loads, so the list never changes under an admin while they work;
+  // a group emptied while it is shown says so instead.
+  if (chosenGroup === null && teamQuery.isSuccess) {
+    setChosenGroup(requests.length > 0 ? 'requests' : 'members');
+  }
+  const group: Group = chosenGroup ?? 'members';
 
   return (
     <>
-      <FormattedMessage
-        id="global.inviteCode"
-        defaultMessage="Invite code"
-        description="Reusable label for invite code"
-        tagName="h3"
-      />
-      <div className={styles.inviteCodeWrapper}>
-        <div className={styles.inviteCodeDescription}>
+      <Can action="INVITE_MEMBERS">
+        <InvitePeopleForm />
+      </Can>
+      <section className={styles.people}>
+        <div className={styles.peopleHeader}>
           <FormattedMessage
-            id="global.teamInviteDescription"
-            defaultMessage="Invite new people to join by sending them this invite code and directing them to complete the form at:"
-            description="Description on how to invite new people to the team"
-            tagName="p"
+            id="team.peopleTitle"
+            defaultMessage="People"
+            description="Heading of the Team settings lists of members, requests to join, and invitations"
+            tagName="h3"
           />
-          <a href="https://app.suwali.io/signup" title="Suwali">https://app.suwali.io/signup</a>
-        </div>
-        <div className={styles.inviteCodeActions}>
-          <div className={styles.inviteCode}>
-            {hubQuery.data?.invite_code}
-            <CopyToClipboardButton
-              iconLeft={<Icon id="clipboard" aria-hidden />}
-              size="small"
-              variant="filled"
-              themeMode
-              value={hubQuery.data?.invite_code ?? undefined}
-              successMessage={intl.formatMessage(messages.inviteCodeCopied)}
-            />
-          </div>
-          <Can action="UPDATE_HUB">
-            <Button
-              iconLeft={<Icon id="arrow_clockwise" aria-hidden />}
-              label={
-                <FormattedMessage
-                  id="global.teamcodeButtonLabel"
-                  defaultMessage="Change code"
-                  description="Button label for changing the invite code"
-                />
-              }
-              size="small"
-              variant="text"
-              themeMode
-              onClick={handleUpdateInviteCode}
-            />
-          </Can>
-        </div>
-      </div>
-      <div className={styles.teamList}>
-        <FormattedMessage
-          id="global.teamPeopleHeader"
-          defaultMessage="People ({count})"
-          description="Header text that includes the number of team listed below"
-          tagName="h3"
-          values={{ count: team.length }}
-        />
-        <ul>
-          {team.map(({ id: membershipId, user: editor, role, approved }: { id: number, user: User, role: string, approved: boolean }) => (
-            <li key={editor.id}>
-              <Avatar
-                className={styles.editorPhoto}
-                name={editor.name}
-                picture={editor.profile_picture_url}
-                fallback={getUserFallback(editor.name, editor.email)}
+          <ToggleGroup
+            type="single"
+            size="small"
+            aria-label={intl.formatMessage(messages.groupsLabel)}
+            value={group}
+            // Radix clears the value when the chosen item is clicked again; a group always stays chosen
+            onValueChange={value => value && setChosenGroup(value as Group)}
+          >
+            <ToggleGroupItem value="members">
+              <FormattedMessage
+                id="team.groupMembers"
+                defaultMessage="Members ({count})"
+                description="Choice in Team settings that lists the hub’s members, with how many there are"
+                values={{ count: members.length }}
               />
-              <div>
-                <span>{editor.name ? editor.name : '-'}</span>
-                <small>
-                  <strong><FormattedMessage id="global.email" defaultMessage="Email" description="Reusable email label" />:</strong> {editor.email}
-                </small>
-                {!approved && (
-                  <Can action="APPROVE_MEMBERSHIP" mode="disable">
-                    <Button
-                      className={styles.approveMembership}
-                      label={
-                        <FormattedMessage
-                          id="team.approve"
-                          defaultMessage="Approve account"
-                          description="Button label to approve membership"
-                        />
-                      }
-                      size="small"
-                      variant="filled"
-                      onClick={() => handleApproveMembership(membershipId)}
-                    />
-                  </Can>
-                )}
-                {approved && (
-                  <Can action="MANAGE_ADMINS" mode="disable">
-                    <Select
-                      disabled={userId === editor.id}
-                      className={styles.roleSelect}
-                      size="small"
-                      value={role}
-                      onValueChange={(newRole) => handleRoleChange(membershipId, newRole as 'admin' | 'editor')}
-                    >
-                      <SelectItem value="editor">
-                        <FormattedMessage
-                          id="global.editor"
-                          defaultMessage="Editor"
-                          description="Label for editor role"
-                        />
-                      </SelectItem>
-                      <SelectItem value="admin">
-                        <FormattedMessage
-                          id="global.admin"
-                          defaultMessage="Admin"
-                          description="Label for admin role"
-                        />
-                      </SelectItem>
-                    </Select>
-                  </Can>
-                )}
-              </div>
-              <div>
-                <small
-                  className={clsx(
-                    [styles.editorConfirmation],
-                    {
-                      [styles.editorConfirmed]: editor.confirmed && approved,
-                      [styles.editorPendingApproval]: !approved,
-                    })
-                  }
-                >
-                  {approved && editor.confirmed && (
-                    <FormattedMessage
-                      id="global.confirmedAccount"
-                      defaultMessage="{icon}<strong>Confirmed account</strong>"
-                      description="Label and icon showing that and account has been verified by the user"
-                      values={{
-                        strong: msg => <strong key="strong">{msg}</strong>,
-                        icon: <Icon key="icon" aria-hidden id="check_seal_filled" />
-                      }}
-                    />
-                  )}
-                  {!editor.confirmed && (
-                    <FormattedMessage
-                      id="global.awaitingEmailConfirmation"
-                      defaultMessage="{icon}<strong>Awaiting email confirmation</strong>"
-                      description="Label and icon showing that the email address for this user needs to be verified by the user"
-                      values={{
-                        strong: msg => <strong key="strong">{msg}</strong>,
-                        icon: <Icon key="icon" aria-hidden id="triangle_dashed" />
-                      }}
-                    />
-                  )}
-                  {!approved && editor.confirmed && (
-                    <FormattedMessage
-                      id="global.awaitingAccountApproval"
-                      defaultMessage="{icon}<strong>Awaiting account approval</strong>"
-                      description="Label and icon showing that this membership must be approved by an admin"
-                      values={{
-                        strong: msg => <strong key="strong">{msg}</strong>,
-                        icon: <Icon key="icon" aria-hidden id="countdown" />
-                      }}
-                    />
-                  )}
-                </small>
-                {userId !== editor.id &&
-                  <Can action="REMOVE_EDITOR">
-                    <Button
-                      label={
-                        <FormattedMessage
-                          id="global.remove"
-                          defaultMessage="Remove"
-                          description="Reusable label for remove action"
-                        />
-                      }
-                      size="small"
-                      themeMode
-                      onClick={() => setMembershipToDeleteId(membershipId)}
-                    />
-                  </Can>
-                }
-              </div>
-            </li>
-          ))}
-        </ul>
-      </div>
-      <ConfirmDeleteMembershipModal
-        open={Boolean(membershipToDeleteId)}
-        user={team.find(({ id }: { id: number }) => id === membershipToDeleteId)?.user || null}
-        onCancel={() => setMembershipToDeleteId(null)}
-        onConfirm={() => {
-          handleRemoveEditor();
-          setMembershipToDeleteId(null);
-        }}
-      />
+            </ToggleGroupItem>
+            <ToggleGroupItem value="requests">
+              <FormattedMessage
+                id="team.groupRequests"
+                defaultMessage="Requests ({count})"
+                description="Choice in Team settings that lists people who asked to join the hub and wait for an admin’s approval, with how many there are"
+                values={{ count: requests.length }}
+              />
+            </ToggleGroupItem>
+            {canInvite && (
+              <ToggleGroupItem value="invitations">
+                <FormattedMessage
+                  id="team.groupInvitations"
+                  defaultMessage="Invitations ({count})"
+                  description="Choice in Team settings that lists invitations to join the hub not yet accepted, with how many there are"
+                  values={{ count: invitations.length }}
+                />
+              </ToggleGroupItem>
+            )}
+          </ToggleGroup>
+        </div>
+        {group === 'members' && <MembershipList memberships={members} />}
+        {group === 'requests' && (requests.length > 0 ? <MembershipList memberships={requests} /> : (
+          <EmptyState
+            icon="countdown"
+            layout="list"
+            size="small"
+            message={
+              <FormattedMessage
+                id="team.requestsEmpty"
+                defaultMessage="No one is waiting for approval"
+                description="Shown in Team settings when nobody has asked to join the hub and is waiting for an admin’s approval"
+              />
+            }
+          />
+        ))}
+        {group === 'invitations' && (invitations.length > 0 ? <InvitationList invitations={invitations} /> : (
+          <EmptyState
+            icon="envelope"
+            layout="list"
+            size="small"
+            message={
+              <FormattedMessage
+                id="team.invitationsEmpty"
+                defaultMessage="No pending invitations"
+                description="Shown in Team settings when every invitation to join the hub has been accepted or none has been sent"
+              />
+            }
+          />
+        ))}
+      </section>
     </>
   );
 };

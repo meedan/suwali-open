@@ -19,8 +19,7 @@ def _get_embed_api_embedder() -> Embedder:
 
 
 def _get_max_text_length() -> int:
-    config = Config()
-    return cohere_max_chars_for_chunk_config(config.chunk_size)
+    return cohere_max_chars_for_chunk_config(Config().chunk_size)
 
 
 @router.post("/")

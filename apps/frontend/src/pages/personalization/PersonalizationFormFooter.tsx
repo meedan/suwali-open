@@ -31,8 +31,9 @@ type PersonalizationFormFooterProps = {
   canSave: boolean;
   isSubmitting: boolean;
   onSave: () => void;
-  // Backs out of the form: cancels adding something new, or discards edits to what was saved
-  secondaryAction: 'cancel' | 'discard';
+  // Backs out of the form: cancels adding something new, or discards edits to what was saved. A form with its own way
+  // out, such as keeping a setting instead of a recommended change, names it.
+  secondaryAction: 'cancel' | 'discard' | { label: string };
   showSecondary?: boolean;
   onSecondary: () => void;
   // Present when there is something saved that can be removed
@@ -76,7 +77,9 @@ const PersonalizationFormFooter = ({
         />
         {showSecondary && (
           <Button
-            label={intl.formatMessage(secondaryAction === 'discard' ? messages.discardButton : messages.cancelButton)}
+            label={typeof secondaryAction === 'object'
+              ? secondaryAction.label
+              : intl.formatMessage(secondaryAction === 'discard' ? messages.discardButton : messages.cancelButton)}
             size="small"
             variant="text"
             themeMode

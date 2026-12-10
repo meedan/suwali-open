@@ -61,22 +61,34 @@ class KnowledgeService
     true
   end
 
-  def self.chat(hub_id, message_id, message_body, history = [], personalization = {}, recency_first_enabled = nil, existing_topics = [], conversation_context = nil, location_gate_enabled = nil)
+  def self.chat(hub_id, message_id, message_body, history = [], personalization = {}, existing_topics = [], conversation_context = nil, tuning = {})
     payload = {
       hub_id: hub_id.to_i,
       message_id: message_id.to_i,
       message: message_body.to_s,
       history: history,
       existing_topics: existing_topics.to_a,
-      callback_url: generate_chat_callback_url(message_id)
+      callback_url: generate_chat_callback_url(message_id),
+      hub_tuning: tuning
     }
     payload[:personalization] = personalization if personalization.any?
-    payload[:recency_first_enabled] = recency_first_enabled unless recency_first_enabled.nil?
     payload[:conversation_context] = conversation_context unless conversation_context.nil?
-    payload[:location_gate_enabled] = location_gate_enabled unless location_gate_enabled.nil?
 
     request("post", "chat", payload)
     # Returns job status; the answer arrives via callback
+  end
+
+  # No callback_url, so the Knowledge Service answers in this response and nothing is saved
+  def self.chat_preview(hub_id, message_body, personalization = {}, tuning = {})
+    payload = {
+      hub_id: hub_id.to_i,
+      message_id: 0,
+      message: message_body.to_s,
+      hub_tuning: tuning
+    }
+    payload[:personalization] = personalization if personalization.any?
+
+    request("post", "chat", payload)
   end
 
   # Pass texts for raw text, or hub_id/document_id to summarize a document's already-ingested

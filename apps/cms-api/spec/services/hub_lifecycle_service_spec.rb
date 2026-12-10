@@ -20,44 +20,22 @@ RSpec.describe HubLifecycleService, type: :service do
     ActiveRecord::Base.connection.execute(ActiveRecord::Base.sanitize_sql(["DELETE FROM hubs WHERE id = ?", hub_id]))
   end
 
-  describe "#total_hub_count" do
-    it "counts a still-live hub" do
-      create(:hub)
-      expect(service.total_hub_count).to eq(1)
-    end
-
-    it "still counts a hub after it's been hard-deleted" do
-      hub = create(:hub, plan: :free)
-      hard_delete_hub!(hub.id)
-      expect(service.total_hub_count).to eq(1)
-    end
-
-    it "does not double-count a hub that is both created and deleted within the audit log" do
-      hub = create(:hub, plan: :free)
-      hard_delete_hub!(hub.id)
-      create(:hub)
-      expect(service.total_hub_count).to eq(2)
-    end
-  end
-
-  describe "#churned_hub_count and #churned_hubs" do
+  describe "#churned_hubs" do
     it "counts a hub deleted while on a free plan" do
       hub = create(:hub, plan: :free)
       hard_delete_hub!(hub.id)
-      expect(service.churned_hub_count).to eq(1)
       expect(service.churned_hubs.map { |row| row["hub_id"] }).to include(hub.id)
     end
 
     it "excludes a hub deleted while on a paid plan" do
       hub = create(:hub, plan: :standard)
       hard_delete_hub!(hub.id)
-      expect(service.churned_hub_count).to eq(0)
       expect(service.churned_hubs).to be_empty
     end
 
     it "excludes a still-live free hub" do
       create(:hub, plan: :free)
-      expect(service.churned_hub_count).to eq(0)
+      expect(service.churned_hubs).to be_empty
     end
 
     it "includes the hub's name, organization name, and plan at deletion" do

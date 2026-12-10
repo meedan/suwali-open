@@ -11,10 +11,10 @@ def _router_mocks(
     mock_classifier_cls: MagicMock,
     mock_language: MagicMock,
 ) -> MagicMock:
-    mock_config.return_value.router_enable_internal_kb = False
-    mock_config.return_value.router_enable_yago = False
-    mock_config.return_value.router_unified_classifier_decomposer = False
-    mock_config.return_value.router_use_llm_classifier = True
+    mock_config.return_value.hub.router_enable_internal_kb = False
+    mock_config.return_value.hub.router_enable_yago = False
+    mock_config.return_value.hub.router_unified_classifier_decomposer = False
+    mock_config.return_value.hub.router_use_llm_classifier = True
 
     mock_language.detect = AsyncMock(return_value=("en", 0.99))
     mock_language.detect_message = AsyncMock(return_value=("en", 0.99))
@@ -47,11 +47,9 @@ class TestScenarioIntentRouter:
     @patch("app.services.router.rag_router.create_chat_model")
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_early_heuristic_speak_to_person_with_resources(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_language: MagicMock,
@@ -89,11 +87,9 @@ class TestScenarioIntentRouter:
     @patch("app.services.router.rag_router.create_chat_model")
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_early_heuristic_purchase_subscribe_services_inquiry(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_language: MagicMock,
@@ -126,17 +122,15 @@ class TestScenarioIntentRouter:
         assert "https://example.org/store" in response.answer
         mock_classifier.classify.assert_not_called()
 
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_try_handle_returns_none_without_resources(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
     ) -> None:
         from app.services.router.rag_router import RAGRouter
 
-        mock_config.return_value.router_enable_internal_kb = False
-        mock_config.return_value.router_enable_yago = False
+        mock_config.return_value.hub.router_enable_internal_kb = False
+        mock_config.return_value.hub.router_enable_yago = False
 
         chat = ChatRequest(hub_id=1, message_id=1, message="Can I talk to a real person?")
         router = RAGRouter(hub_id=1)
@@ -147,11 +141,9 @@ class TestScenarioIntentRouter:
     @patch("app.services.router.rag_router.create_chat_model")
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_post_classification_speak_to_person_with_resources(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_language: MagicMock,
@@ -192,11 +184,9 @@ class TestScenarioIntentRouter:
     @patch("app.services.router.rag_router.create_chat_model")
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_scenario_llm_failure_includes_resource_titles(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_language: MagicMock,
@@ -220,11 +210,9 @@ class TestScenarioIntentRouter:
         assert "https://example.org/store" in response.answer
 
     @patch("app.services.router.rag_router.create_chat_model")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_scenario_reply_uses_grounding_prompt_and_scenario_llm_profile(
         self,
-        mock_llm_config_cls: MagicMock,
         mock_config: MagicMock,
         mock_create_chat_model: MagicMock,
     ) -> None:
@@ -233,7 +221,7 @@ class TestScenarioIntentRouter:
         scenario_profile = LLMProfile(temperature=0.0, max_tokens=500)
         mock_llm_config = MagicMock()
         mock_llm_config.llm_scenario_reply = scenario_profile
-        mock_llm_config_cls.return_value = mock_llm_config
+        mock_config.return_value.llm = mock_llm_config
 
         captured_messages: list[tuple[str, str]] = []
 

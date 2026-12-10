@@ -8,5 +8,6 @@ backups/*
 .env.local
 test-logs/
 benchmarks/
+.minio.sys/
 # Performance analysis output (production-derived data)
 tmp/

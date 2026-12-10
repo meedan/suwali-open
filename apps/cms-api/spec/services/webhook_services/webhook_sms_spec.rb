@@ -152,6 +152,29 @@ RSpec.describe WebhookServices::SmsService, type: :service do
     end
   end
 
+  describe "Show More reply" do
+    let!(:external_user) { create(:external_user, hub: integration.hub, platform: "sms", external_id: "+15557778888") }
+    let!(:conversation) { create(:conversation, hub: integration.hub, platform: "sms", participant: external_user) }
+
+    before { allow(provider).to receive(:verify_signature).and_return(true) }
+
+    # 1560 characters as written, 1660 once Twilio expands each "…" to "..."
+    it "drops entries that would overflow one SMS once Twilio expands ellipses" do
+      source = create(:source, hub: integration.hub)
+      first = create(:document, source: source, title: "…" * 50, public_url: "https://example.com/".ljust(Document::MAX_PUBLIC_URL_LENGTH, "a"))
+      second = create(:document, source: source, title: "Second", public_url: "https://example.com/".ljust(500, "b"))
+      cited = [first, second].map { |document| Base64.encode64("Document/#{document.id}") }
+      source_message = create(:message, :outgoing, conversation: conversation, metadata: {answerable: true, document_ids_cited: cited})
+      allow(provider).to receive(:parse_inbound).and_return(inbound(button_payload: "see_sources_#{source_message.id}"))
+
+      described_class.new(integration.id).process(request)
+
+      body = conversation.messages.find_by!(state: :interaction_see_sources).body
+      expect(MessageSenderServices::SmsService.smart_encode(body).length).to be <= MessageSenderServices::SmsService::MAX_BODY_LENGTH
+      expect(body).to eq("#{first.title}\n#{first.public_url}\n\n#{I18n.t(:message_sources_more, count: 1)}")
+    end
+  end
+
   describe "reply parsing (RCS quick-reply taps)" do
     let!(:external_user) { create(:external_user, hub: integration.hub, platform: "sms", external_id: "+15557778888") }
     let!(:conversation) { create(:conversation, hub: integration.hub, platform: "sms", participant: external_user) }

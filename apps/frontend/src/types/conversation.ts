@@ -5,6 +5,8 @@ export type ConversationFrom = 'audience' | 'me' | 'team';
 
 export type ConversationContextNote = {
   id: string;
+  // notes stored before types existed have none, and are locations
+  type?: string;
   text: string;
 };
 

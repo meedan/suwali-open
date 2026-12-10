@@ -128,13 +128,13 @@ class StatisticsService
   private
 
   def conversations_query
-    Conversation.not_deleted.where.not(platform: "internal").where(hub_id: @hub.id)
+    Conversation.not_deleted.not_internal.where(hub_id: @hub.id)
   end
 
   def messages_query
     Message
       .joins(:conversation)
-      .where.not("conversations.platform": "internal")
+      .merge(Conversation.not_internal)
       .where("conversations.hub_id": @hub.id, "conversations.deleted_at": nil)
   end
 
@@ -156,7 +156,7 @@ class StatisticsService
     base = MessageDataSourceItem
       .strict_loading
       .joins(message: :conversation)
-      .where.not(conversations: {platform: "internal"})
+      .merge(Conversation.not_internal)
       .where(conversations: {hub_id: @hub.id, deleted_at: nil})
       .joins(<<~SQL)
         LEFT JOIN contributions

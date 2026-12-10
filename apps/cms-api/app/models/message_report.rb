@@ -5,6 +5,7 @@ class MessageReport < ApplicationRecord
   validate :message_must_be_a_bot_message
 
   scope :in_hub, ->(hub) { where(message: Message.where(conversation: hub.conversations)) }
+  scope :made_since, ->(time) { where(created_at: time..) }
 
   private
 

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from app.core.settings import Settings
 from app.services.router.extractor import (
     EntityExtractor,
     ExtractedEntity,
@@ -24,6 +25,12 @@ from app.services.router.yago_executor import (
     get_yago_executor,
 )
 from app.services.router.yago_handler import INTERESTING_PREDICATES, YAGOHandler
+
+
+def _settings(config: MagicMock) -> Settings:
+    # one mock serves as both the process-wide YAGO Neo4j settings and the hub's yago_* settings
+    return Settings(app=config, hub=config, llm=MagicMock())
+
 
 # ============================================================================
 # ExtractedEntity Tests
@@ -616,8 +623,7 @@ class TestYAGOHandler:
 
     @pytest.fixture
     def handler(self, mock_config: MagicMock, mock_executor: MagicMock) -> YAGOHandler:
-        with patch("app.services.router.yago_handler.Config", return_value=mock_config):
-            return YAGOHandler(executor=mock_executor)
+        return YAGOHandler(executor=mock_executor, settings=_settings(mock_config))
 
     @pytest.fixture
     def query_context(self) -> QueryContext:
@@ -776,16 +782,14 @@ class TestYAGOHandler:
         custom_extractor = MagicMock(spec=EntityExtractor)
         custom_extractor.extract.return_value = [ExtractedEntity(text="Custom", normalized_id="Custom", confidence=0.8)]
 
-        with patch("app.services.router.yago_handler.Config", return_value=mock_config):
-            handler = YAGOHandler(extractor=custom_extractor)
+        handler = YAGOHandler(extractor=custom_extractor, settings=_settings(mock_config))
 
         assert handler.extractor is custom_extractor
 
     def test_custom_executor(self, mock_config: MagicMock) -> None:
         custom_executor = MagicMock(spec=YAGOQueryExecutor)
 
-        with patch("app.services.router.yago_handler.Config", return_value=mock_config):
-            handler = YAGOHandler(executor=custom_executor)
+        handler = YAGOHandler(executor=custom_executor, settings=_settings(mock_config))
 
         assert handler.executor is custom_executor
 

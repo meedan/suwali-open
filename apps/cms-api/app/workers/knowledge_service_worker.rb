@@ -121,10 +121,9 @@ class KnowledgeServiceWorker
       message.body,
       message.history_for_knowledge_service(exclude_before_closed_window: true),
       personalization,
-      hub.should_prioritize_recent_documents?,
       hub.topic_names,
       message.conversation.context_for_knowledge_service,
-      hub.location_gate_enabled?
+      hub.knowledge_tuning
     )
     # Answer arrives via callback to KnowledgeServiceCallbacksController#update_chat_status
   end

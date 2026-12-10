@@ -526,7 +526,7 @@ RSpec.describe WebhookServices::WhatsappService, type: :service do
     end
 
     context "when receiving button replies" do
-      let(:document) { create(:document, source: create(:source, hub: integration.hub, source_type: :rss_feed)) }
+      let(:document) { create(:document, :with_public_url, source: create(:source, hub: integration.hub)) }
       let(:source_message) { create(:message, :outgoing, conversation: Conversation.last, metadata: {answerable: true, document_ids_cited: [Base64.encode64("Document/#{document.id}")]}) }
       let(:button_payload) do
         {
@@ -610,7 +610,7 @@ RSpec.describe WebhookServices::WhatsappService, type: :service do
     end
 
     context "when receiving a template quick-reply button" do
-      let(:document) { create(:document, source: create(:source, hub: integration.hub, source_type: :rss_feed)) }
+      let(:document) { create(:document, :with_public_url, source: create(:source, hub: integration.hub)) }
       let(:source_message) { create(:message, :outgoing, conversation: Conversation.last, metadata: {answerable: true, document_ids_cited: [Base64.encode64("Document/#{document.id}")]}) }
       let(:template_button_payload) do
         {

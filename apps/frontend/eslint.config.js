@@ -114,6 +114,8 @@ export default tseslint.config(
         // Functions whose arguments are display text. toast(variant, message, title) from useToast.
         textCalls: { toast: [1, 2] },
       }],
+      'suwali/plural-full-sentence': 'error',
+      'suwali/punctuation-inside-message': 'error',
       'suwali/typography-apostrophes': 'error',
       'suwali/typography-quotes': 'error',
     },

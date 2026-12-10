@@ -209,7 +209,8 @@ fieldset,
       color: var(--text-color-secondary);
     }
 
-    .base-input {
+    .base-input,
+    .base-input input {
       color: var(--text-color-secondary);
     }
   }

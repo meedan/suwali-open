@@ -5,6 +5,10 @@ FactoryBot.define do
     document_type { "pdf" }
     external_id { Faker::Crypto.md5 }
 
+    trait :with_public_url do
+      sequence(:public_url) { |n| "https://example.com/article-#{n}" }
+    end
+
     trait :with_pdf do
       after(:build) do |document|
         document.file.attach(

@@ -2,7 +2,7 @@ require "rails_helper"
 
 RSpec.describe TopicSubscriptionNotificationWorker, type: :worker do
   let(:hub) { create(:hub, bot_attributes: {"tone" => "advocate"}) }
-  let(:document) { create(:document, source: create(:source, hub: hub, source_type: :rss_feed)) }
+  let(:document) { create(:document, :with_public_url, source: create(:source, hub: hub)) }
   let(:topic) { hub.topics.create!(name: "Climate") }
   let(:topic_item) { create(:topic_item, topic: topic, item: document) }
 
@@ -29,18 +29,18 @@ RSpec.describe TopicSubscriptionNotificationWorker, type: :worker do
     expect(message.metadata["notification_topic_ids"]).to eq([topic.id])
   end
 
-  it "renders the body with the hub tone, topic name and item title" do
+  it "renders the body with the hub tone, topic name, item title and public_url" do
     described_class.new.perform(topic_item.id)
 
     message = Message.where(state: :topic_notification).first
     expected = I18n.with_locale(message.conversation.language) do
-      I18n.t(:topic_notification_body_advocate, topic: "Climate", content: "\"#{document.title}\".")
+      I18n.t(:topic_notification_body_advocate, topic: "Climate", content: "\"#{document.title}\" (#{document.public_url}).")
     end
     expect(message.body).to eq(expected)
   end
 
-  it "includes the newest document's URL in the notification body" do
-    document.update!(metadata: {"url" => "https://example.com/article"})
+  it "includes the newest document's public_url in the notification body" do
+    document.update!(public_url: "https://example.com/article", metadata: {"url" => "https://example.com/internal"})
 
     described_class.new.perform(topic_item.id)
 
@@ -93,7 +93,7 @@ RSpec.describe TopicSubscriptionNotificationWorker, type: :worker do
   describe "digesting" do
     it "batches all new items for a topic into a single message per subscriber" do
       topic_item # ensure the first item has a topic item
-      second_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      second_document = create(:document, :with_public_url, source: create(:source, hub: hub))
       second_item = create(:topic_item, topic: topic, item: second_document)
 
       expect { described_class.new.perform(second_item.id) }
@@ -105,17 +105,17 @@ RSpec.describe TopicSubscriptionNotificationWorker, type: :worker do
 
     it "summarizes the content as the newest title plus a count of the rest" do
       topic_item
-      second_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      second_document = create(:document, :with_public_url, source: create(:source, hub: hub))
       second_item = create(:topic_item, topic: topic, item: second_document)
 
       described_class.new.perform(second_item.id)
 
       message = whatsapp_conversation.messages.where(state: :topic_notification).first
-      expect(message.body).to include(I18n.t(:topic_notification_content_summary, title: "\"#{second_document.title}\"", count: 1))
+      expect(message.body).to include(I18n.t(:topic_notification_content_summary, title: "\"#{second_document.title}\" (#{second_document.public_url})", count: 1))
     end
 
     it "includes only documents created since the subscription in the first digest" do
-      old_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      old_document = create(:document, :with_public_url, source: create(:source, hub: hub))
       old_document.update_column(:created_at, 2.days.ago)
       create(:topic_item, topic: topic, item: old_document)
 
@@ -126,7 +126,7 @@ RSpec.describe TopicSubscriptionNotificationWorker, type: :worker do
     end
 
     it "does not notify when topics are backfilled onto old documents (e.g. by a rake task)" do
-      backfilled_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      backfilled_document = create(:document, :with_public_url, source: create(:source, hub: hub))
       backfilled_document.update_column(:created_at, 2.days.ago)
       backfilled_item = create(:topic_item, topic: topic, item: backfilled_document)
 
@@ -134,9 +134,9 @@ RSpec.describe TopicSubscriptionNotificationWorker, type: :worker do
         .not_to change { Message.where(state: :topic_notification).count }
     end
 
-    it "excludes documents from non-public sources from the digest" do
-      topic_item # public document
-      private_document = create(:document, source: create(:source, hub: hub, source_type: :uploaded_files))
+    it "excludes documents without a public_url from the digest" do
+      topic_item # document with a public_url
+      private_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed), public_url: nil)
       create(:topic_item, topic: topic, item: private_document)
 
       described_class.new.perform(topic_item.id)
@@ -145,8 +145,8 @@ RSpec.describe TopicSubscriptionNotificationWorker, type: :worker do
       expect(message.message_data_source_items.map(&:item)).to eq([document])
     end
 
-    it "does nothing when the triggering item is from a non-public source" do
-      private_document = create(:document, source: create(:source, hub: hub, source_type: :uploaded_files))
+    it "does nothing when the triggering document has no public_url" do
+      private_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed), public_url: nil)
       private_item = create(:topic_item, topic: topic, item: private_document)
 
       expect { described_class.new.perform(private_item.id) }
@@ -181,7 +181,7 @@ RSpec.describe TopicSubscriptionNotificationWorker, type: :worker do
 
     it "keeps topics with different document sets in separate notifications" do
       topic_item # Climate: document
-      second_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      second_document = create(:document, :with_public_url, source: create(:source, hub: hub))
       climate_item = create(:topic_item, topic: topic, item: second_document) # Climate: document + second_document
       health_item = create(:topic_item, topic: health_topic, item: second_document) # Health: second_document
 
@@ -204,7 +204,7 @@ RSpec.describe TopicSubscriptionNotificationWorker, type: :worker do
     end
 
     it "excludes topics inside their cooldown window from the merge" do
-      earlier_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      earlier_document = create(:document, :with_public_url, source: create(:source, hub: hub))
       earlier_item = create(:topic_item, topic: health_topic, item: earlier_document)
       described_class.new.perform(earlier_item.id) # Health notified, now in cooldown
 
@@ -222,7 +222,7 @@ RSpec.describe TopicSubscriptionNotificationWorker, type: :worker do
     it "does not notify again within the cooldown window" do
       described_class.new.perform(topic_item.id)
 
-      newer_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      newer_document = create(:document, :with_public_url, source: create(:source, hub: hub))
       newer_item = create(:topic_item, topic: topic, item: newer_document)
 
       expect { described_class.new.perform(newer_item.id) }
@@ -234,7 +234,7 @@ RSpec.describe TopicSubscriptionNotificationWorker, type: :worker do
       described_class.new.perform(topic_item.id)
       Message.where(state: :topic_notification).update_all(created_at: (described_class::NOTIFICATION_COOLDOWN + 1.hour).ago)
 
-      newer_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      newer_document = create(:document, :with_public_url, source: create(:source, hub: hub))
       newer_item = create(:topic_item, topic: topic, item: newer_document)
 
       expect { described_class.new.perform(newer_item.id) }
@@ -254,7 +254,7 @@ RSpec.describe TopicSubscriptionNotificationWorker, type: :worker do
 
       other_topic = hub.topics.create!(name: "Health")
       TopicSubscription.create!(topic: other_topic, external_user: whatsapp_subscriber)
-      other_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      other_document = create(:document, :with_public_url, source: create(:source, hub: hub))
       other_item = create(:topic_item, topic: other_topic, item: other_document)
 
       expect { described_class.new.perform(other_item.id) }

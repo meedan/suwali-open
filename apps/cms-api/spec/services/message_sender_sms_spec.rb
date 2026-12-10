@@ -82,11 +82,17 @@ RSpec.describe MessageSenderServices::SmsService, type: :service do
     message.update!(state: :topic_notification, body: "Update on Elections")
     allow(message).to receive(:interactive_buttons).and_return([{id: "unsubscribe_7", text: "Unsubscribe", type: "unsubscribe"}])
     expect(provider).to receive(:deliver) do |args|
-      expect(args[:body]).to eq("Election Desk: Update on Elections\n\nReply STOP to stop all messages.\n\nReply \"1\" to Unsubscribe.")
+      expect(args[:body]).to eq("Election Desk: Update on Elections\n\nReply STOP to stop all messages.\n\nReply “1” to Unsubscribe.")
       {external_id: "SM1", status: :sent}
     end
 
     described_class.new(message).send_message
+  end
+
+  describe ".smart_encode" do
+    it "expands ellipses the way Twilio's Smart Encoding sends them" do
+      expect(described_class.smart_encode("Wait… what…")).to eq("Wait... what...")
+    end
   end
 
   describe "body length" do
@@ -163,7 +169,7 @@ RSpec.describe MessageSenderServices::SmsService, type: :service do
       allow(message).to receive(:interactive_buttons).and_return([{id: "unsubscribe_7", text: "Unsubscribe", type: "unsubscribe"}])
       expect(provider).to receive(:deliver) do |args|
         expect(args[:body].length).to eq(1600)
-        expect(args[:body]).to end_with("...\n\nReply \"1\" to Unsubscribe.")
+        expect(args[:body]).to end_with("...\n\nReply “1” to Unsubscribe.")
         {external_id: "SM1", status: :sent}
       end
 
@@ -183,7 +189,7 @@ RSpec.describe MessageSenderServices::SmsService, type: :service do
 
     it "appends numbered instructions and stores the option map for reply parsing" do
       expect(provider).to receive(:deliver) do |args|
-        expect(args[:body]).to eq("Here is your answer\n\nReply \"1\" to See sources.\nReply \"2\" to Unsubscribe.")
+        expect(args[:body]).to eq("Here is your answer\n\nReply “1” to See sources.\nReply “2” to Unsubscribe.")
         expect(args).not_to have_key(:buttons)
         {external_id: "SM1", status: :sent}
       end
@@ -206,7 +212,7 @@ RSpec.describe MessageSenderServices::SmsService, type: :service do
       expect(provider).to receive(:deliver) do |args|
         expect(args[:body]).to eq("Here is your answer")
         expect(args[:buttons]).to eq(buttons)
-        expect(args[:fallback_text]).to eq("Here is your answer\n\nReply \"1\" to See sources.")
+        expect(args[:fallback_text]).to eq("Here is your answer\n\nReply “1” to See sources.")
         {external_id: "SM1", status: :sent}
       end
 

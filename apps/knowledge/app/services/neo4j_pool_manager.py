@@ -140,6 +140,7 @@ class Neo4jPoolManager:
         return config.neo4j_hub_default_config
 
     def _ensure_indexes_for_hub(self, driver: Driver, hub_id: int) -> None:
+        # an existing index keeps its dimensions: changing the embedding model needs the hubs' indexes dropped
         dimensions = resolved_embedding_vector_dimensions(self.config)
         chunk_label = f"Chunk_{hub_id}"
 

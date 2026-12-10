@@ -494,6 +494,66 @@ The `/chat/` endpoint returns structured error information via the `error_type` 
 
 **Note:** Error messages in the `answer` field are automatically generated in the user's chat language using an LLM-based translation system. If the LLM translation fails, fallback messages in English are provided.
 
+### 9. Per-hub configuration in S3
+
+Environment variables (and `.env`) give every hub its defaults. A hub can override them with a YAML file in the
+bucket named by `CONFIG_S3_BUCKET` (KMS-encrypted in AWS, Silo locally via `CONFIG_S3_ENDPOINT_URL`), at
+`knowledge/<hub_id>/config.yaml`. Each environment has its own bucket. For example:
+
+```yaml
+# knowledge/5/config.yaml
+llm_synthesizer:
+  model: gpt-5-mini
+  reasoning_effort: low
+retriever_top_k: 8
+router_enable_decomposition: true
+```
+
+Two `S3YamlSettings` models read the file, each taking the keys it declares:
+
+- `LLMConfig` (`app/core/llm_config.py`): `llm_provider`, model names, timeouts and the per-task `llm_*` profiles.
+  Get it with `load_llm_config(hub_id)`.
+- `HubConfig` (`app/core/hub_config.py`): `retriever_*`, `router_*`, `yago_*` (except the YAGO Neo4j credentials),
+  topic/glossary extraction and `supported_languages`. Get it with `load_hub_config(hub_id)`. Connection settings,
+  secrets, RQ, `enable_llm_logging`, the embedding model, chunking and text splitter (`embedding_*`, `text_splitter`,
+  `chunk_*`, `semchunk_*`) and the `/embed` overrides (`embed_api_*`) stay global in `Config`, set from the
+  environment: the vector indexes, `/embed` and the models downloaded by `init_models.py` all assume one embedding
+  model for every hub.
+
+How a hub's file is applied (`app/services/config_service.py`):
+
+- A key in the file wins over the environment variable for that hub; keys the file leaves out keep the environment's
+  value. A hub with no file uses the environment's values.
+- A profile in the file (e.g. `llm_synthesizer`) replaces the whole default profile, so include every key you want
+  in it, `model` included.
+- The file applies whole or not at all. If it can't be read, isn't a YAML mapping, has a key neither model declares
+  (a typo), or has an invalid value, a warning with the error is logged (and reaches Sentry) and the hub runs on the
+  environment's values.
+- Each process caches a hub's settings for 60 seconds, so an edited file takes effect within a minute; there is
+  nothing to invalidate. RQ runs every job in a fresh process, so the workers read the file once per job.
+- Without `CONFIG_S3_BUCKET`, or without a hub (`None` or `0`: `/preview`, `/embed`, the embedder warmup,
+  text-only `/summarize`), settings come from the environment alone, uncached.
+
+To load from S3 locally, create a bucket in Silo (e.g. `suwali-local-config` in the Silo console at
+http://localhost:9001), upload `knowledge/<hub_id>/config.yaml` files into it, and set `CONFIG_S3_BUCKET` to its name.
+
+- `Settings` (`app/core/settings.py`) bundles the three: `settings.app` (`Config`), `settings.hub` (`HubConfig`)
+  and `settings.llm` (`LLMConfig`). Code that runs a hub's work (`RAGRouter`, `Retriever`, `Ingestor`, the routes)
+  calls `load_settings(hub_id)` once and passes `settings` to the components it builds; a component that needs
+  only one part takes that part (`settings.llm` for the synthesizer, judge, HyDE, language detection, ...).
+  Helpers with no hub in scope call `current_settings()` (or `current_llm_config()` / `current_hub_config()`),
+  which use the hub set with `hub_id_context()` by `RAGRouter.route` and `Ingestor.run`.
+- Never call `LLMConfig()` / `HubConfig()` directly or read these fields from `Config`: that skips the hub's file.
+- **Changing `EMBEDDING_MODEL_PROVIDER`/`EMBEDDING_MODEL_NAME` once hubs have documents** breaks their
+  retrieval until their vector indexes are dropped and the documents re-ingested: an index keeps the dimensions it
+  was created with, and old chunks were embedded with the old model.
+- Inspect a hub's effective settings from a shell in the knowledge container:
+  `python -c 'from app.core.hub_config import load_hub_config; print(load_hub_config(5).model_dump_json(indent=2))'`
+  (or `load_llm_config` from `app.core.llm_config`).
+
+The ECS task role needs `s3:GetObject` and `s3:ListBucket` on the bucket (without `ListBucket` a hub with no file
+returns 403 instead of 404, which is logged as a failure on every load) and `kms:Decrypt` on the bucket's key.
+
 ## Running only linter and unit tests
 
 ### 1. Build and run tests with Docker

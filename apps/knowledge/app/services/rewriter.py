@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.core.circuit import LLMCircuitBreaker
 from app.core.debug_log import TRUNCATE
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import create_chat_model, load_llm_config
 from app.core.llm_retry import invoke_with_output_retry
 from app.core.output_parsing import strict_format_instructions
 from app.models.chat import ChatRequest, Metadata
@@ -411,7 +411,7 @@ History contains an earlier exchange; message: "こんにちは"
         output_format = strict_format_instructions(parser)
 
         # notes are possibly untrusted user text, walled-off in tags
-        chat_dict = chat.model_dump(exclude={"conversation_context"})
+        chat_dict = chat.model_dump(exclude={"conversation_context", "hub_tuning"})
         history = chat.history or []
         # use last 3 turns for better context (helps when most recent turn is off-topic)
         recent_turns = history[-3:]
@@ -427,7 +427,7 @@ History contains an earlier exchange; message: "こんにちは"
 
         logger.debug(f"Rewriter input: message={chat.message!r} history_len={len(history)}")
 
-        llm_config = LLMConfig()
+        llm_config = load_llm_config(chat.hub_id)
         model = create_chat_model(llm_config.llm_rewriter, llm_config)
         prompt_input = {
             "input_json": input_json,

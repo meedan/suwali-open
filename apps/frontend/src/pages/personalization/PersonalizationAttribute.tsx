@@ -7,14 +7,18 @@ import { useCan } from '@hooks/useCapabilities';
 
 import EmptyState from '@ui-components/layout/EmptyState';
 
+import AnswerLengthDisplay from './AnswerLengthDisplay';
 import BotAttributeDisplay from './BotAttributeDisplay';
 import BotAttributeForm, { type BotAttributeType } from './BotAttributeForm';
 import styles from './Personalization.module.css';
 import type { PersonalizationSection } from './personalizationSections';
+import { RecentContentDisplay } from './RecentContentText';
 import { usePersonalizationHub } from './usePersonalizationHub';
 import { usePersonalizationSaved } from './usePersonalizationSaved';
 
 const AvailableLanguagesForm = lazy(() => import('./AvailableLanguagesForm'));
+const AnswerLengthSetting = lazy(() => import('./AnswerLengthSetting'));
+const RecentContentSetting = lazy(() => import('./RecentContentSetting'));
 
 type PersonalizationAttributeProps = {
   section: PersonalizationSection;
@@ -53,6 +57,22 @@ const PersonalizationAttribute = ({ section, onCancelAdd }: PersonalizationAttri
       );
     }
 
+    if (section.id === 'answerLength') {
+      return (
+        <Suspense>
+          {hub && <AnswerLengthSetting hub={hub} onSuccess={onSaved} onError={onSaveError} />}
+        </Suspense>
+      );
+    }
+
+    if (section.id === 'recentContent') {
+      return (
+        <Suspense>
+          {hub && <RecentContentSetting hub={hub} onSuccess={onSaved} onError={onSaveError} />}
+        </Suspense>
+      );
+    }
+
     return <BotAttributeForm key={formKey} attributeType={section.id as BotAttributeType} hasSavedValue={isConfigured} {...formProps} onCancel={onCancelAdd} />;
   }
 
@@ -65,6 +85,10 @@ const PersonalizationAttribute = ({ section, onCancelAdd }: PersonalizationAttri
       return <BotAttributeDisplay type="description" value={attributes!.description!} />;
     case 'responseStyle':
       return <BotAttributeDisplay type="tone" value={attributes?.tone ?? DEFAULT_TONE} />;
+    case 'answerLength':
+      return <AnswerLengthDisplay hub={hub} />;
+    case 'recentContent':
+      return <RecentContentDisplay hub={hub} />;
     default:
       return (
         <BotAttributeDisplay

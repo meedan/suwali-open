@@ -15,7 +15,6 @@ from neo4j_graphrag.retrievers.base import Retriever as BaseNeo4jRetriever
 from neo4j_graphrag.retrievers.vector import VectorCypherRetriever
 from neo4j_graphrag.types import RawSearchResult
 
-from app.core.config import Config
 from app.core.constants import (
     DEFAULT_PRIORITY_TIER,
     PRIORITIZED_PRIORITY_TIER,
@@ -26,7 +25,9 @@ from app.core.constants import (
     RETRIEVER_RELEVANCE_SCORE_FLOOR,
     SOURCE_DOCUMENT_TAG,
     SOURCE_PRIORITIZED_ATTRIBUTE,
+    split_document_blocks,
 )
+from app.core.hub_config import HubConfig
 from app.core.neo4j_retry import execute_with_retry
 from app.models.temporal import TemporalContext, TemporalPrecision, TemporalType
 from app.services.neo4j_timing import submit_in_context
@@ -62,20 +63,54 @@ def document_tag_attribute_cypher(published_at_expr: str, tier_expr: str, title_
 
 
 def escape_forged_document_tags_cypher(text_expr: str) -> str:
-    """Cypher fragment escaping literal opening-tag tokens inside chunk text.
+    """Cypher fragment escaping literal opening- and closing-tag tokens inside chunk text.
 
     The text is concatenated into real <DOCUMENT> wrapper tags right after this; an
     unescaped token would let document content impersonate the server-generated tag
     and its prioritized attribute to the prompt gate, the answer judge, and the
-    generator. replace() is case-sensitive, matching the gate regexes in constants.
+    generator, or fake the end of a passage so injected text reads as a separate source.
+    replace() is case-sensitive, matching the gate regexes in constants.
     """
-    return f"replace({text_expr}, '<{SOURCE_DOCUMENT_TAG}', '&lt;{SOURCE_DOCUMENT_TAG}')"
+    return (
+        f"replace(replace({text_expr}, '<{SOURCE_DOCUMENT_TAG}', '&lt;{SOURCE_DOCUMENT_TAG}'), "
+        f"'</{SOURCE_DOCUMENT_TAG}', '&lt;/{SOURCE_DOCUMENT_TAG}')"
+    )
 
 
 def _doc_ids(record: Record) -> set[str]:
     """Extract document IDs from a retriever Record via direct field access."""
     raw: str = record.get("document_ids_used", "")
     return {d for d in raw.split("|") if d}
+
+
+def _chunk_texts(record: Record) -> set[str]:
+    raw: str = record.get("retrieved_chunks", "")
+    return {c for c in raw.split(RETRIEVED_CHUNKS_SEPARATOR) if c}
+
+
+def _without_chunks(record: Record, seen_chunks: set[str]) -> Record | None:
+    """Copy of ``record`` without the chunks whose text is in ``seen_chunks``; None when none are left.
+
+    ``retrieved_chunks``, ``chunk_scores`` and the ``context`` blocks are rendered from one list, so they are
+    filtered by index; a record whose three fields cannot be aligned is kept whole, as before.
+    """
+    raw_chunks = str(record.get("retrieved_chunks", "")).split(RETRIEVED_CHUNKS_SEPARATOR)
+    scores = str(record.get("chunk_scores", "")).split("|")
+    text, rels_separator, rels = str(record.get("context", "")).partition("\n\n=== kg_rels ===")
+    blocks = split_document_blocks(text)
+    if not (len(raw_chunks) == len(scores) == len(blocks)):
+        return record
+    keep = [i for i, chunk in enumerate(raw_chunks) if chunk not in seen_chunks]
+    if len(keep) == len(raw_chunks):
+        return record
+    if not keep:
+        return None
+    heading = text.partition(f"<{SOURCE_DOCUMENT_TAG}")[0]
+    fields: dict[str, Any] = dict(record.items())  # type: ignore[no-untyped-call]
+    fields["retrieved_chunks"] = RETRIEVED_CHUNKS_SEPARATOR.join(raw_chunks[i] for i in keep)
+    fields["chunk_scores"] = "|".join(scores[i] for i in keep)
+    fields["context"] = heading + "\n".join(blocks[i][0] for i in keep) + rels_separator + rels
+    return Record(fields)  # type: ignore[no-untyped-call]
 
 
 def _person_text_match_predicate(person_names: list[str]) -> str | None:
@@ -134,20 +169,44 @@ def _place_boost_expr(place_names: list[str] | None, weight: float) -> str:
     return f" * CASE WHEN {pred} THEN {weight:.6f} ELSE 1.0 END"
 
 
-def _where_after_initial_with(person_names: list[str] | None, score_floor: float) -> str:
+def content_age_predicate(max_content_age_days: int | None) -> str | None:
+    """Hub tuning's hard cut-off on ``chunk``; evaluated at query time so a cached query never goes stale."""
+    if max_content_age_days is None:
+        return None
+    return (
+        "(chunk.published_at IS NULL"
+        f" OR chunk.published_at >= datetime() - duration({{days: {int(max_content_age_days)}}}))"
+    )
+
+
+def question_topics_predicate(hub_id: int, question_topics: list[str] | None) -> str | None:
+    """Documents sharing a topic with the question, or with none at all; ``$question_topics`` is bound at search time"""
+    if not question_topics:
+        return None
+    return (
+        f"(NOT EXISTS {{ (d)-[:HAS_TOPIC]->(:Topic_{hub_id}) }}"
+        f" OR EXISTS {{ (d)-[:HAS_TOPIC]->(t:Topic_{hub_id}) WHERE t.name IN $question_topics }})"
+    )
+
+
+def _where_after_initial_with(
+    person_names: list[str] | None,
+    score_floor: float,
+    max_content_age_days: int | None = None,
+    topic_scope: str | None = None,
+) -> str:
     """Single ``WHERE`` after ``WITH d, node AS chunk, score``"""
-    pred = _person_text_match_predicate(person_names or [])
-    score_clause = score_floor > 0.0
-    if pred is None and not score_clause:
-        return ""
-    if pred is not None and not score_clause:
-        return f"WHERE {pred}"
-    if pred is None and score_clause:
-        return f"WHERE score >= {score_floor:.6f}"
-    return f"WHERE {pred} AND score >= {score_floor:.6f}"
+    conditions = [
+        _person_text_match_predicate(person_names or []),
+        f"score >= {score_floor:.6f}" if score_floor > 0.0 else None,
+        content_age_predicate(max_content_age_days),
+        topic_scope,
+    ]
+    present = [c for c in conditions if c is not None]
+    return f"WHERE {' AND '.join(present)}" if present else ""
 
 
-def relevance_gate_cypher_min_cosine(config: Config) -> float:
+def relevance_gate_cypher_min_cosine(config: HubConfig) -> float:
     """Cypher-level cosine pre-filter; uses the relaxed threshold so Python's
     relax-on-fallback policy still has headroom. Disabled in shadow mode and
     when the gate is off — Cypher behaviour must not change unless the gate
@@ -173,6 +232,9 @@ def build_retrieval_query(
     score_floor: float = 0.0,
     min_cosine: float = 0.0,
     include_kg_rels: bool = True,
+    max_content_age_days: int | None = None,
+    question_topics: list[str] | None = None,
+    scoped_candidate_limit: int | None = None,
 ) -> str:
     """Build the retrieval-query Cypher used by Hybrid/VectorCypherRetriever.
 
@@ -193,9 +255,18 @@ def build_retrieval_query(
     ``include_kg_rels`` (ablation switch): when False, the entity-graph
     traversal is skipped and the context contains only the ``=== text ===``
     section — no ``=== kg_rels ===`` block and an empty ``entities`` field.
+
+    ``scoped_candidate_limit`` cuts the topic filter's over-fetch back to the unscoped count.
     """
     tier_weight_case = priority_tier_weight_case("d.priority_tier")
-    initial_where = _where_after_initial_with(person_names, score_floor)
+    topic_scope = question_topics_predicate(hub_id, question_topics)
+    initial_where = _where_after_initial_with(person_names, score_floor, max_content_age_days, topic_scope)
+    # by index score, so the weights below don't rank a wider pool
+    scope_trim = (
+        f"WITH d, chunk, score ORDER BY score DESC LIMIT {scoped_candidate_limit}"
+        if topic_scope and scoped_candidate_limit
+        else ""
+    )
     place_boost = _place_boost_expr(place_names, place_weight)
     cosine_floor_filter = f"WHERE chunk_sim >= {min_cosine:.6f}" if min_cosine > 0.0 else ""
     truncated_text = (
@@ -263,6 +334,7 @@ def build_retrieval_query(
         MATCH (node)-[:FROM_DOCUMENT]->(d:Document_{hub_id})
         WITH d, node AS chunk, score
         {initial_where}
+        {scope_trim}
         WITH d, chunk, score, vector.similarity.cosine($query_vector, chunk.embedding) AS chunk_sim
         {cosine_floor_filter}
         WITH d, chunk, score, chunk_sim,
@@ -375,7 +447,7 @@ def _recency_date_filter(temporal_context: TemporalContext) -> str:
 
 def temporal_scoring_fragments(
     temporal_context: TemporalContext,
-    config: Config,
+    config: HubConfig,
 ) -> tuple[str, str, str, float]:
     """Build Cypher fragments for the temporal retriever.
 
@@ -628,10 +700,12 @@ class DualRetriever(BaseNeo4jRetriever):
         embedder: Embedder,
         hub_id: int,
         temporal_context: TemporalContext,
-        config: Config,
+        config: HubConfig,
         *,
         person_names: list[str] | None = None,
         place_names: list[str] | None = None,
+        max_content_age_days: int | None = None,
+        question_topics: list[str] | None = None,
     ) -> DualRetriever:
         """Both sub-retrievers are HybridCypherRetriever (original approach)."""
         doc_limit = max(1, config.retriever_document_limit)
@@ -656,6 +730,9 @@ class DualRetriever(BaseNeo4jRetriever):
             score_floor=RETRIEVER_RELEVANCE_SCORE_FLOOR,
             min_cosine=min_cosine,
             include_kg_rels=config.retriever_kg_rels_enabled,
+            max_content_age_days=max_content_age_days,
+            question_topics=question_topics,
+            scoped_candidate_limit=config.retriever_top_k,
         )
         semantic_retriever = HybridCypherRetriever(
             driver=driver,
@@ -680,6 +757,9 @@ class DualRetriever(BaseNeo4jRetriever):
             score_floor=RETRIEVER_RELEVANCE_SCORE_FLOOR,
             min_cosine=min_cosine,
             include_kg_rels=config.retriever_kg_rels_enabled,
+            max_content_age_days=max_content_age_days,
+            question_topics=question_topics,
+            scoped_candidate_limit=config.retriever_top_k * config.retriever_temporal_top_k_multiplier,
         )
         temporal_retriever = HybridCypherRetriever(
             driver=driver,
@@ -703,10 +783,12 @@ class DualRetriever(BaseNeo4jRetriever):
         embedder: Embedder,
         hub_id: int,
         temporal_context: TemporalContext,
-        config: Config,
+        config: HubConfig,
         *,
         person_names: list[str] | None = None,
         place_names: list[str] | None = None,
+        max_content_age_days: int | None = None,
+        question_topics: list[str] | None = None,
     ) -> DualRetriever:
         """Semantic: HybridCypherRetriever, Temporal: VectorCypherRetriever with pre-filters."""
         doc_limit = max(1, config.retriever_document_limit)
@@ -731,6 +813,9 @@ class DualRetriever(BaseNeo4jRetriever):
             score_floor=RETRIEVER_RELEVANCE_SCORE_FLOOR,
             min_cosine=min_cosine,
             include_kg_rels=config.retriever_kg_rels_enabled,
+            max_content_age_days=max_content_age_days,
+            question_topics=question_topics,
+            scoped_candidate_limit=config.retriever_top_k,
         )
         semantic_retriever = HybridCypherRetriever(
             driver=driver,
@@ -755,6 +840,9 @@ class DualRetriever(BaseNeo4jRetriever):
             score_floor=RETRIEVER_RELEVANCE_SCORE_FLOOR,
             min_cosine=min_cosine,
             include_kg_rels=config.retriever_kg_rels_enabled,
+            max_content_age_days=max_content_age_days,
+            question_topics=question_topics,
+            scoped_candidate_limit=config.retriever_top_k * config.retriever_temporal_top_k_multiplier,
         )
         temporal_retriever = VectorCypherRetriever(
             driver=driver,
@@ -790,6 +878,9 @@ class DualRetriever(BaseNeo4jRetriever):
 
         if self.temporal_filters:
             temporal_kwargs["filters"] = self.temporal_filters
+
+        if "query_params" in kwargs:
+            temporal_kwargs["query_params"] = kwargs["query_params"]
 
         return temporal_kwargs
 
@@ -843,20 +934,27 @@ class DualRetriever(BaseNeo4jRetriever):
             # temporal first — for recency queries the LLM anchors on what it sees first,
             # so temporally-scored results must precede semantic ones.
             temporal_doc_ids: set[str] = set()
+            temporal_chunks: set[str] = set()
             for rec in temporal_results.records:
                 temporal_doc_ids |= _doc_ids(rec)
+                temporal_chunks |= _chunk_texts(rec)
 
             merged.extend(temporal_results.records)
             metadata.update({} if temporal_results.metadata is None else temporal_results.metadata)
 
             # drop semantic records fully covered by temporal; keep records that
-            # contain unique docs (e.g. undated chunks excluded from temporal).
+            # contain unique docs (e.g. undated chunks excluded from temporal),
+            # minus the chunks the temporal leg already carries, so no passage reaches the LLM twice
             for rec in semantic_results.records:
                 sem_ids = _doc_ids(rec)
                 if sem_ids and sem_ids <= temporal_doc_ids:
                     semantic_dropped += 1
+                    continue
+                stripped = _without_chunks(rec, temporal_chunks)
+                if stripped is None:
+                    semantic_dropped += 1
                 else:
-                    merged.append(rec)
+                    merged.append(stripped)
 
             metadata.update({} if semantic_results.metadata is None else semantic_results.metadata)
 
@@ -889,10 +987,12 @@ class RecencyFirstRetriever(BaseNeo4jRetriever):
         embedder: Embedder,
         hub_id: int,
         window_days: int,
-        config: Config,
+        config: HubConfig,
         *,
         person_names: list[str] | None = None,
         place_names: list[str] | None = None,
+        max_content_age_days: int | None = None,
+        question_topics: list[str] | None = None,
     ) -> RecencyFirstRetriever:
         doc_limit = max(1, config.retriever_document_limit)
         chunk_limit = max(1, config.retriever_chunk_limit)
@@ -910,6 +1010,9 @@ class RecencyFirstRetriever(BaseNeo4jRetriever):
             score_floor=RETRIEVER_RELEVANCE_SCORE_FLOOR,
             min_cosine=relevance_gate_cypher_min_cosine(config),
             include_kg_rels=config.retriever_kg_rels_enabled,
+            max_content_age_days=max_content_age_days,
+            question_topics=question_topics,
+            scoped_candidate_limit=config.retriever_top_k,
         )
         vector_retriever = VectorCypherRetriever(
             driver=driver,
@@ -930,5 +1033,7 @@ class RecencyFirstRetriever(BaseNeo4jRetriever):
             search_kwargs["query_vector"] = query_vector
         else:
             search_kwargs["query_text"] = query_text
+        if "query_params" in kwargs:
+            search_kwargs["query_params"] = kwargs["query_params"]
 
         return self.vector_retriever.get_search_results(top_k=top_k, **search_kwargs)

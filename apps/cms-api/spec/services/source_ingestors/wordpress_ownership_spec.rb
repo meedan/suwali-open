@@ -24,6 +24,13 @@ RSpec.describe SourceIngestors::WordpressOwnership, type: :service do
       expect(described_class.code(hub_id: 1, site_url: "not a url")).to be_nil
       expect(described_class.code(hub_id: 1, site_url: "https://:.^:")).to be_nil
     end
+
+    # normalize_site_url already returns nil for these, so the parser is stubbed to reach host_of's own guard
+    it "is nil when the site URL fails to parse" do
+      allow(Addressable::URI).to receive(:parse).and_raise(Addressable::URI::InvalidURIError)
+
+      expect(described_class.code(hub_id: 1, site_url: site_url)).to be_nil
+    end
   end
 
   describe ".settings_url" do

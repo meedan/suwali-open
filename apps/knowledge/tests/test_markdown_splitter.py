@@ -6,6 +6,7 @@ import pytest
 from app.services.markdown_splitter import MarkdownStructureSplitter
 from app.services.semchunk_splitter_adapter import SemchunkTextSplitterAdapter
 from app.services.text_splitter_factory import TextSplitterFactory
+from tests.conftest import make_settings
 
 
 class StubInner:
@@ -228,7 +229,9 @@ def test_factory_markdown_wraps_semchunk_adapter_for_markdown_text(
     mock_adapter_cls.return_value = inner
     mock_config_cls.return_value = _markdown_mode_config()
 
-    result = TextSplitterFactory.get_text_splitter(text_is_markdown=True)
+    result = TextSplitterFactory.get_text_splitter(
+        make_settings(app=mock_config_cls.return_value, hub=mock_config_cls.return_value), text_is_markdown=True
+    )
 
     mock_markdown_cls.assert_called_once_with(inner=inner, chunk_size=300, breadcrumbs=True)
     assert result is mock_markdown_cls.return_value
@@ -244,7 +247,9 @@ def test_factory_markdown_falls_back_to_semchunk_for_plain_text(
     mock_adapter_cls.return_value = adapter
     mock_config_cls.return_value = _markdown_mode_config()
 
-    result = TextSplitterFactory.get_text_splitter(text_is_markdown=False)
+    result = TextSplitterFactory.get_text_splitter(
+        make_settings(app=mock_config_cls.return_value, hub=mock_config_cls.return_value), text_is_markdown=False
+    )
 
     mock_markdown_cls.assert_not_called()
     assert result is adapter
@@ -260,7 +265,9 @@ def test_factory_markdown_defaults_to_plain_text_fallback(
     mock_adapter_cls.return_value = adapter
     mock_config_cls.return_value = _markdown_mode_config()
 
-    result = TextSplitterFactory.get_text_splitter()
+    result = TextSplitterFactory.get_text_splitter(
+        make_settings(app=mock_config_cls.return_value, hub=mock_config_cls.return_value)
+    )
 
     mock_markdown_cls.assert_not_called()
     assert result is adapter

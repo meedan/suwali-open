@@ -82,7 +82,7 @@ Set **needs_user_location to false** whenever the query names its own place ("el
 
 LOCATION_ONLY_REPLY = """## Step 1.8: Location-Only Reply (only if is_question is true)
 
-Set **is_location_only to true** when the query does nothing but say where the user is: a bare place name or abbreviation ("Nairobi", "KE"), a postcode, place parts in any combination, order, or casing, with or without commas (city and state code, city and postcode, city and county and state), or a statement of it ("I live in Nairobi", "im in nairobi", "Nairobi here"), with a greeting at most. Such a query usually answers the assistant asking where the user is; it is not a question about the place.
+Set **is_location_only to true** when the query does nothing but say where the user is: a bare place name or abbreviation ("Nairobi", "KE"), a postcode, place parts in any combination, order, or casing, with or without commas (city and region code, city and postcode, city and district and region), or a statement of it ("I live in Nairobi", "im in nairobi", "Nairobi here"), with a greeting at most. Such a query usually answers the assistant asking where the user is; it is not a question about the place.
 Set **is_location_only to false** whenever the query also asks, requests, or says anything else, however informally and with or without a question mark ("I'm in Nairobi and don't know how to vote", "nairobi, where do i go", "im in nairobi what now"). When in doubt, set it to false: a true value acknowledges the location and answers nothing."""
 
 SYNTHESIS_DETECTION = """## Step 2: Digest/Synthesis Detection (only if is_question is true)
@@ -124,8 +124,10 @@ Everything else, including:
 - Questions that mention time but ask for a specific answer ("What was announced on Monday?")
 
 IMPORTANT: the indicator words listed above ("summarize", "recap", "digest", "round-up", "brief me", etc.) are unambiguous triggers — if the query literally contains one, always set is_synthesis to true. When in doubt about other phrasings, set is_synthesis to false: it is much safer to route through the normal Q&A path than to incorrectly trigger synthesis.
+{election_synthesis_rule}"""
 
-A summary, recap, or roundup of election results is never a synthesis: set is_synthesis to false and election_question_kind to "vote_outcome" ("Summarize the results of the recent primaries", "Give me a roundup of the election results"). A digest of election news that does not ask for results stays a synthesis ("Give me a recap of election news this week")."""
+# rendered into the step above only with the hub's election guardrails, like steps 1.6 and 1.7
+ELECTION_SYNTHESIS_RULE = """A summary, recap, or roundup of election results is never a synthesis: set is_synthesis to false and election_question_kind to "vote_outcome" ("Summarize the results of the recent primaries", "Give me a roundup of the election results"). A digest of election news that does not ask for results stays a synthesis ("Give me a recap of election news this week")."""
 
 SOURCE_ROUTING = """## Step 3: Source Routing (only if is_question is true)
 

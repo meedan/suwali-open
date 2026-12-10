@@ -18,6 +18,50 @@ export type Update = {
 
 export const updates: Update[] = [
   {
+    id: 'december-2026-invitations',
+    date: '2026-12-01',
+    title: (
+      <FormattedMessage
+        id="updates.updateInvitations"
+        defaultMessage="Invite people to your organization by email"
+        description="Title for app update around inviting people to join a hub by email"
+      />
+    ),
+    content: (
+      <>
+        <FormattedMessage
+          id="updates.updateInvitationsDescription"
+          defaultMessage="Admins can now invite people from <strong>Team settings</strong>. Choose whether each person joins as an admin or an editor, and we’ll email them a link that only their address can use."
+          description="Description for app update around inviting people to join a hub by email"
+          tagName="p"
+          values={{
+            strong: msg => <strong key="strong">{msg}</strong>,
+          }}
+        />
+        <FormattedMessage
+          id="updates.updateInvitationsDescriptionContinued"
+          defaultMessage="Team settings now lists members, requests to join, and invitations separately, so you can see who’s waiting for approval and send a new link when an invitation expires."
+          description="Continued description for app update around inviting people to join a hub by email"
+          tagName="p"
+        />
+        <p>
+          <ButtonLink
+            themeMode
+            size="small"
+            label={
+              <FormattedMessage
+                id="updates.goToTeamSettings"
+                defaultMessage="Go to Team settings"
+                description="Button in an app update that opens the Team section of the hub settings"
+              />
+            }
+            to="?hubSettings=team"
+          />
+        </p>
+      </>
+    ),
+  },
+  {
     id: 'october-2026-wordpress',
     date: '2026-10-26',
     title: (

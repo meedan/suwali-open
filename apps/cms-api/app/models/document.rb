@@ -35,13 +35,8 @@ class Document < ApplicationRecord
     order(Arel.sql("documents.published_at #{direction} NULLS LAST, documents.updated_at #{direction}, documents.id #{direction}"))
   }
 
-  # Source types whose documents are public-facing and can be shared back to end users.
-  PUBLIC_SOURCE_TYPES = ["rss_feed", "website", "json_api", "wordpress_api"].freeze
-
-  # Documents from public-facing sources that can be shared back to end users.
-  scope :public_source, -> {
-    where(active: true, source_id: Source.where(source_type: PUBLIC_SOURCE_TYPES))
-  }
+  # Documents with a public URL, which can be shared back to end users.
+  scope :public_source, -> { where(active: true).where.not(public_url: nil) }
 
   def self.parse_published_at(value)
     case value
@@ -57,9 +52,9 @@ class Document < ApplicationRecord
     url if url.length <= MAX_PUBLIC_URL_LENGTH && HttpUrl.valid?(url)
   end
 
-  # In-memory counterpart of the public_source scope (no query when source is already loaded).
+  # In-memory counterpart of the public_source scope.
   def public_source?
-    active && PUBLIC_SOURCE_TYPES.include?(source&.source_type)
+    active && public_url.present?
   end
 
   TYPES = {
@@ -136,7 +131,7 @@ class Document < ApplicationRecord
   end
 
   # Summary length sized so a full digest of 10 items (title + snippet + URL each) fits the 4096
-  # character message limit (see WebhookServices::BaseService::MAX_TEXT_MESSAGE_LENGTH).
+  # character message limit (see WebhookServices::BaseService::MAX_TEXT_MESSAGE_LENGTH); SMS drops entries instead.
   CONTENT_SNIPPET_LENGTH = 150
 
   # The first words of the content, used as the item summary in the "See More" sources list,

@@ -16,7 +16,7 @@ const HubSettings = () => {
   return (
     <Modal
       open={isOpen}
-      size="large"
+      size="xlarge"
       title={
         <FormattedMessage
           id="global.hubSettings"

@@ -200,8 +200,9 @@ module SourceIngestors
         external_id = post_url
       end
 
+      known_ids = @external_id_selector ? external_id : equivalent_urls(external_id)
       # Abort pagination if already ingested — signals caller to stop fetching further pages
-      return {error: :abort} if @existing_docs_scope&.exists?(external_id: external_id) || @deleted_docs_scope&.exists?(external_id: external_id)
+      return {error: :abort} if @existing_docs_scope&.exists?(external_id: known_ids) || @deleted_docs_scope&.exists?(external_id: known_ids)
 
       html_doc ||= fetch_html(post_url)
       title = html_doc.at_css(@title_selector)&.text&.strip.to_s
@@ -218,6 +219,14 @@ module SourceIngestors
         public_url: post_url,
         document_type: "blog_post"
       }
+    end
+
+    # Forms of the same page URL a site may link to across runs; the stored ID is whichever was seen first.
+    # Schemes are always lowercase here, since extract_post_links sends any other href through URI.join.
+    def equivalent_urls(url)
+      address, suffix = url.split(/(?=[?#])/, 2)
+      bare = address.chomp("/").delete_prefix("https://").delete_prefix("http://").delete_prefix("www.")
+      %w[https:// http://].product(["", "www."], ["", "/"]).map { |scheme, www, slash| "#{scheme}#{www}#{bare}#{slash}#{suffix}" }
     end
   end
 end

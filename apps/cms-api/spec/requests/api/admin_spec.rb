@@ -29,7 +29,6 @@ RSpec.describe "Admin API", type: :request do
           "id" => hub.id,
           "name" => hub.name,
           "plan" => "standard",
-          "invite_code" => hub.invite_code,
           "trial_active" => false,
           "trial_expired" => false
         )
@@ -44,6 +43,31 @@ RSpec.describe "Admin API", type: :request do
         expect(hub_data).to have_key("max_documents")
         expect(hub_data).to have_key("trial_ends_at")
         expect(hub_data).to have_key("deletion_requested_at")
+      end
+
+      it "says when an expired trial will be deleted" do
+        hub = create(:hub, plan: :free, trial_started_at: 40.days.ago, trial_ends_at: 10.days.ago)
+
+        get "/api/admin/hubs", headers: auth_headers_for(super_admin)
+
+        hub_data = JSON.parse(response.body).find { |h| h["id"] == hub.id }
+        expect(hub_data["trial_deletion_due_at"]).to eq(hub.trial_deletion_due_at.iso8601)
+      end
+
+      it "counts the hub's unaccepted invitations, split by whether the link still works" do
+        hub = create(:hub)
+        create_list(:hub_invitation, 2, hub: hub)
+        create(:hub_invitation, :expired, hub: hub)
+        create(:hub_invitation, hub: hub).update_columns(accepted_at: Time.current)
+        create(:hub_invitation)
+        headers = auth_headers_for(super_admin)
+
+        get "/api/admin/hubs", headers: headers
+        hub_data = JSON.parse(response.body).find { |h| h["id"] == hub.id }
+        expect(hub_data).to include("pending_invitations_count" => 2, "expired_invitations_count" => 1)
+
+        get "/api/admin/hubs/#{hub.id}", headers: headers
+        expect(JSON.parse(response.body)).to include("pending_invitations_count" => 2, "expired_invitations_count" => 1)
       end
 
       it "returns plan limits from custom_limits for enterprise hubs" do
@@ -169,6 +193,17 @@ RSpec.describe "Admin API", type: :request do
     end
   end
 
+  describe "GET /api/admin/users/:id" do
+    it "reports no lock once it has lifted on its own, but keeps the failed attempts" do
+      user = create(:user)
+      user.update_columns(locked_at: (User.unlock_in + 1.minute).ago, failed_attempts: 10)
+
+      get "/api/admin/users/#{user.id}", headers: auth_headers_for(super_admin)
+
+      expect(response.parsed_body).to include("locked_until" => nil, "failed_attempts" => 10)
+    end
+  end
+
   describe "GET /api/admin/hubs/:id/memberships" do
     context "when user is a super admin" do
       it "returns hub memberships with user details and covers conversation aggregation in hub_aggregates" do
@@ -182,6 +217,8 @@ RSpec.describe "Admin API", type: :request do
         # Create memberships to cover lines 17-20 (hub_memberships endpoint)
         user1 = create(:user, name: "Alice", email: "alice@example.com")
         user2 = create(:user, name: "Bob", email: "bob@example.com")
+        create(:hub_invitation, hub: hub, email: "alice@example.com").update_columns(accepted_at: Time.current)
+        create(:hub_invitation, hub: hub, email: "bob@example.com")
         membership1 = create(:hub_membership, hub: hub, user: user1, role: "admin", approved: true)
         membership2 = create(:hub_membership, hub: hub, user: user2, role: "editor", approved: false)
 
@@ -200,7 +237,8 @@ RSpec.describe "Admin API", type: :request do
         expect(unapproved).to include(
           "id" => membership2.id,
           "role" => "editor",
-          "approved" => false
+          "approved" => false,
+          "joined_via_invitation" => false
         )
         expect(unapproved["user"]).to include(
           "id" => user2.id,
@@ -216,7 +254,8 @@ RSpec.describe "Admin API", type: :request do
         expect(approved).to include(
           "id" => membership1.id,
           "role" => "admin",
-          "approved" => true
+          "approved" => true,
+          "joined_via_invitation" => true
         )
 
         # Now call the hubs endpoint to cover lines 193-194 (hub_aggregates conversation handling)
@@ -297,6 +336,44 @@ RSpec.describe "Admin API", type: :request do
     end
   end
 
+  describe "GET /api/admin/users/:id/activity" do
+    it "returns the user's timeline" do
+      user = create(:user)
+
+      get "/api/admin/users/#{user.id}/activity", headers: auth_headers_for(super_admin)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.map { |event| event["type"] }).to include("account_created")
+    end
+
+    it "never returns the password digest or any token the audit log holds" do
+      user = create(:user)
+      user.send_reset_password_instructions
+      user.lock_access!(send_instructions: false)
+      user.update!(confirmation_token: "confirmation-secret", unlock_token: "unlock-secret")
+      invitation = create(:hub_invitation, email: user.email)
+      secrets = [user.encrypted_password, user.reset_password_token, "confirmation-secret", "unlock-secret", invitation.token_digest]
+      expect(secrets).to all(be_present)
+
+      get "/api/admin/users/#{user.id}/activity", headers: auth_headers_for(super_admin)
+
+      expect(response.parsed_body.map { |event| event["type"] }).to include("password_reset_requested", "account_locked", "invited")
+      secrets.each { |secret| expect(response.body).not_to include(secret) }
+    end
+
+    it "returns 404 when the user does not exist" do
+      get "/api/admin/users/999999/activity", headers: auth_headers_for(super_admin)
+
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it "returns forbidden for a user who is not a super admin" do
+      get "/api/admin/users/#{regular_user.id}/activity", headers: auth_headers_for(regular_user)
+
+      expect(response).to have_http_status(:forbidden)
+    end
+  end
+
   describe "GET /api/admin/hubs/:id" do
     context "when user is a super admin" do
       it "returns hub data with the expected fields including conversation timestamps" do
@@ -314,6 +391,7 @@ RSpec.describe "Admin API", type: :request do
         )
         expect(json).to have_key("last_internal_conversation_at")
         expect(json).to have_key("last_external_conversation_at")
+        expect(json).to include("profile_picture_url" => nil)
       end
 
       it "returns null timestamps when the hub has no conversations" do
@@ -421,7 +499,7 @@ RSpec.describe "Admin API", type: :request do
         csv = CSV.parse(response.body)
         expect(csv.first).to eq([
           "ID", "Name", "Organization Name", "Plan",
-          "Trial Active", "Trial Expired", "Trial Ends At", "Invite Code",
+          "Trial Active", "Trial Expired", "Trial Ends At",
           "Created At", "Editors Count", "Active Users", "Max Messages",
           "Sources Count", "Max Sources", "Documents Count", "Max Documents"
         ])
@@ -1717,6 +1795,120 @@ RSpec.describe "Admin API", type: :request do
     end
   end
 
+  describe "GET /api/admin/totals" do
+    # Other spec files truncate tables, which leaves audit rows behind; clear them so the counts here are exact
+    before { ActiveRecord::Base.connection.execute("TRUNCATE audit.hubs_log, audit.conversations_log") }
+
+    it "returns hub, organization, and end-user totals for the period" do
+      hub = create(:hub)
+      create(:conversation, :external, hub: hub, participant: create(:external_user, hub: hub, platform: :telegram))
+
+      get "/api/admin/totals", params: {from: 1.day.ago.iso8601}, headers: auth_headers_for(super_admin)
+
+      expect(response).to have_http_status(:ok)
+      json = JSON.parse(response.body)
+      expect(json["hubs"]).to include("created" => be >= 1, "active" => be >= 1, "deleted" => 0)
+      expect(json["organizations"]).to include("created", "active")
+      expect(json["end_users"]).to eq("total" => 1, "by_platform" => {"telegram" => 1})
+      expect(json["end_users_reached"]).to eq("total" => 1, "by_platform" => {"telegram" => 1})
+      expect(json["questions"]).to eq("total" => 0, "answered" => 0, "unanswered" => 0)
+      expect(json["end_user_messages"]).to eq(0)
+      expect(json["end_users_counted_since"]).to be_present
+    end
+
+    it "returns 403 for a user who is not a super admin" do
+      get "/api/admin/totals", headers: auth_headers_for(regular_user)
+
+      expect(response).to have_http_status(:forbidden)
+    end
+  end
+
+  describe "GET /api/admin/message-reports/by-hub" do
+    it "counts the reports made since the given time in each hub, most first" do
+      busy = create(:conversation, :external)
+      quiet = create(:conversation, :external)
+      create_list(:message_report, 2, message: create(:message, conversation: busy, direction: "outgoing"))
+      create(:message_report, message: create(:message, conversation: quiet, direction: "outgoing"))
+      create(:message_report, message: create(:message, conversation: quiet, direction: "outgoing"), created_at: 10.days.ago)
+
+      get "/api/admin/message-reports/by-hub", params: {since: 7.days.ago.iso8601}, headers: auth_headers_for(super_admin)
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)).to eq([
+        {"hub_id" => busy.hub_id, "hub_name" => busy.hub.name, "count" => 2},
+        {"hub_id" => quiet.hub_id, "hub_name" => quiet.hub.name, "count" => 1}
+      ])
+    end
+
+    it "returns 403 for a user who is not a super admin" do
+      get "/api/admin/message-reports/by-hub", headers: auth_headers_for(regular_user)
+
+      expect(response).to have_http_status(:forbidden)
+    end
+  end
+
+  describe "GET /api/admin/users" do
+    context "when user is a super admin" do
+      it "returns named fields and hubs for each user, newest first" do
+        older = create(:user, name: "Older Person", created_at: 2.days.ago)
+        user = create(:user, name: "Ada Lovelace", created_at: 1.day.ago)
+        hub = create(:hub)
+        create(:hub_membership, user: user, hub: hub)
+
+        get "/api/admin/users", params: {page: 1}, headers: auth_headers_for(super_admin)
+
+        expect(response).to have_http_status(:ok)
+        data = JSON.parse(response.body)["data"]
+        expect(data.map { |u| u["id"] }).to eq([super_admin.id, user.id, older.id])
+        row = data.find { |u| u["id"] == user.id }
+        expect(row.keys).to contain_exactly("id", "name", "email", "profile_picture_url", "created_at", "confirmed", "last_active_at", "hubs")
+        expect(row).to include("name" => "Ada Lovelace", "email" => user.email, "confirmed" => true, "hubs" => [{"id" => hub.id, "name" => hub.name}])
+      end
+
+      it "matches the search term against email or name, ignoring case" do
+        by_name = create(:user, name: "Grace Hopper", email: "gh@example.com")
+        by_email = create(:user, name: "Someone", email: "grace.h@example.org")
+        create(:user, name: "Alan Turing", email: "alan@example.com")
+
+        get "/api/admin/users", params: {q: " GRACE ", page: 1}, headers: auth_headers_for(super_admin)
+
+        ids = JSON.parse(response.body)["data"].map { |u| u["id"] }
+        expect(ids).to contain_exactly(by_name.id, by_email.id)
+      end
+
+      it "treats LIKE wildcards in the search term as plain characters" do
+        percent = create(:user, name: "100% done")
+        create(:user, name: "Plain name")
+
+        get "/api/admin/users", params: {q: "%", page: 1}, headers: auth_headers_for(super_admin)
+
+        expect(JSON.parse(response.body)["data"].map { |u| u["id"] }).to eq([percent.id])
+      end
+
+      it "paginates" do
+        create_list(:user, 2)
+
+        get "/api/admin/users", params: {page: 2, per_page: 2}, headers: auth_headers_for(super_admin)
+
+        json = JSON.parse(response.body)
+        expect(json["pagination"]).to include("current_page" => 2, "per_page" => 2, "total_pages" => 2, "total_count" => 3)
+        expect(json["data"].size).to eq(1)
+      end
+    end
+
+    it "returns 403 for a user who is not a super admin" do
+      get "/api/admin/users", headers: auth_headers_for(regular_user)
+
+      expect(response).to have_http_status(:forbidden)
+    end
+
+    it "returns 401 without authentication" do
+      get "/api/admin/users"
+
+      expect(response).to have_http_status(:unauthorized)
+    end
+  end
+
   describe "GET /api/admin/users/super-admins" do
     context "when user is a write super admin" do
       it "returns only confirmed Meedan email users" do
@@ -1905,9 +2097,11 @@ describe "Admin API" do
               trial_active: {type: :boolean},
               trial_expired: {type: :boolean},
               trial_ends_at: {type: :string, nullable: true, format: "date-time"},
-              invite_code: {type: :string, nullable: true},
+              trial_deletion_due_at: {type: :string, nullable: true, format: "date-time", description: "When an expired free trial will be deleted; null for hubs whose trial hasn't expired"},
               created_at: {type: :string, format: "date-time"},
               users_count: {type: :integer},
+              pending_invitations_count: {type: :integer, description: "Invitations nobody has accepted yet whose link still works"},
+              expired_invitations_count: {type: :integer, description: "Invitations nobody accepted before their link expired"},
               active_external_users_count: {type: :integer},
               max_messages: {type: :integer, nullable: true},
               sources_count: {type: :integer},
@@ -1981,7 +2175,6 @@ describe "Admin API" do
             trial_active: {type: :boolean},
             trial_expired: {type: :boolean},
             trial_ends_at: {type: :string, nullable: true, format: "date-time"},
-            invite_code: {type: :string, nullable: true},
             created_at: {type: :string, format: "date-time"},
             users_count: {type: :integer}
           },
@@ -2044,7 +2237,7 @@ describe "Admin API" do
       tags "Admin"
       produces "application/json"
       security [bearerAuth: []]
-      description "Super admin only endpoint to retrieve a single hub with all plan/usage data and conversation activity timestamps."
+      description "Super admin only endpoint to retrieve a single hub with all plan/usage data, conversation activity timestamps and milestone dates."
       parameter name: :id, in: :path, type: :integer, required: true, description: "Hub ID"
 
       response "200", "Hub returned successfully" do
@@ -2052,14 +2245,16 @@ describe "Admin API" do
           properties: {
             id: {type: :integer},
             name: {type: :string},
+            profile_picture_url: {type: :string, nullable: true},
             organization_name: {type: :string, nullable: true},
             plan: {type: :string},
             trial_active: {type: :boolean},
             trial_expired: {type: :boolean},
             trial_ends_at: {type: :string, nullable: true, format: "date-time"},
-            invite_code: {type: :string, nullable: true},
             created_at: {type: :string, format: "date-time"},
             users_count: {type: :integer},
+            pending_invitations_count: {type: :integer, description: "Invitations nobody has accepted yet whose link still works"},
+            expired_invitations_count: {type: :integer, description: "Invitations nobody accepted before their link expired"},
             active_external_users_count: {type: :integer},
             max_messages: {type: :integer, nullable: true},
             sources_count: {type: :integer},
@@ -2067,11 +2262,22 @@ describe "Admin API" do
             documents_count: {type: :integer},
             max_documents: {type: :integer, nullable: true},
             last_internal_conversation_at: {type: :string, nullable: true, format: "date-time"},
-            last_external_conversation_at: {type: :string, nullable: true, format: "date-time"}
+            last_external_conversation_at: {type: :string, nullable: true, format: "date-time"},
+            milestones: {
+              type: :object,
+              description: "When the hub first reached each step, read from the audit log; null for one not reached yet",
+              properties: {
+                source_added_at: {type: :string, nullable: true, format: "date-time"},
+                second_editor_joined_at: {type: :string, nullable: true, format: "date-time"},
+                messaging_connected_at: {type: :string, nullable: true, format: "date-time"},
+                converted_to_paid_at: {type: :string, nullable: true, format: "date-time"}
+              },
+              required: %w[source_added_at second_editor_joined_at messaging_connected_at converted_to_paid_at]
+            }
           },
           required: %w[id name plan trial_active trial_expired created_at users_count
             active_external_users_count sources_count documents_count
-            last_internal_conversation_at last_external_conversation_at]
+            last_internal_conversation_at last_external_conversation_at milestones]
 
         let!(:super_admin) { create(:user, email: "admin@meedan.com") }
         let(:id) { create(:hub).id }
@@ -2084,6 +2290,7 @@ describe "Admin API" do
           json = JSON.parse(response.body)
           expect(json).to have_key("last_internal_conversation_at")
           expect(json).to have_key("last_external_conversation_at")
+          expect(json["milestones"]).to include("source_added_at" => nil, "converted_to_paid_at" => nil)
         end
       end
 
@@ -2124,12 +2331,14 @@ describe "Admin API" do
             properties: {
               type: {type: :string},
               at: {type: :string, format: "date-time"},
+              actor_id: {type: :integer, nullable: true, description: "Null when no user made the change or that user no longer exists"},
               actor_email: {type: :string, nullable: true},
               detail: {type: :string, nullable: true},
+              member_id: {type: :integer, nullable: true, description: "Only present on membership events; null when the member no longer exists"},
               old_plan: {type: :string, nullable: true, description: "Only present on plan_changed events"},
               new_plan: {type: :string, nullable: true, description: "Only present on plan_changed events"}
             },
-            required: %w[type at actor_email detail]
+            required: %w[type at actor_id actor_email detail]
           }
 
         let!(:super_admin) { create(:user, email: "admin@meedan.com") }
@@ -2163,6 +2372,274 @@ describe "Admin API" do
         run_test! do |response|
           expect(response).to have_http_status(:unauthorized)
         end
+      end
+    end
+  end
+
+  path "/api/admin/users/{id}/activity" do
+    get "Get a user's activity timeline" do
+      tags "Admin"
+      produces "application/json"
+      security [bearerAuth: []]
+      description "Super admin only. Returns a chronological (newest first) timeline of one user's account, hub memberships and invitations — account created, email confirmed or changed, password reset requested or changed, account locked or unlocked, write access granted or revoked, joining, approval, role changes and removal in each hub, and invitations sent, accepted or cancelled — read from the audit log. Memberships and invitations removed by a hub's deletion appear as one hub_deleted event."
+      parameter name: :id, in: :path, type: :integer, required: true, description: "User ID"
+
+      response "200", "Activity timeline returned successfully" do
+        schema type: :array,
+          items: {
+            type: :object,
+            properties: {
+              type: {type: :string},
+              at: {type: :string, format: "date-time"},
+              actor_id: {type: :integer, nullable: true, description: "Null when no user made the change or that user no longer exists"},
+              actor_email: {type: :string, nullable: true},
+              detail: {type: :string, nullable: true},
+              hub: {
+                type: :object,
+                nullable: true,
+                properties: {
+                  id: {type: :integer},
+                  name: {type: :string, nullable: true, description: "Null for a deleted hub that predates the audit log"},
+                  deleted: {type: :boolean}
+                },
+                required: %w[id name deleted]
+              }
+            },
+            required: %w[type at actor_id actor_email detail hub]
+          }
+
+        let!(:super_admin) { create(:user, email: "admin@meedan.com") }
+        let(:id) { create(:hub_membership).user_id }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(super_admin, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test! do |response|
+          expect(JSON.parse(response.body).map { |event| event["type"] }).to include("account_created", "hub_joined")
+        end
+      end
+
+      response "403", "Forbidden - Not a super admin" do
+        let!(:regular_user) { create(:user, email: "user@example.com") }
+        let(:id) { regular_user.id }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(regular_user, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test!
+      end
+
+      response "401", "Unauthorized" do
+        let(:id) { create(:user).id }
+        let(:Authorization) { nil }
+        run_test!
+      end
+    end
+  end
+
+  path "/api/admin/hubs/{id}/invitations" do
+    get "List a hub's pending invitations" do
+      tags "Admin"
+      produces "application/json"
+      security [bearerAuth: []]
+      description "Super admin only. Returns the hub's invitations that nobody has accepted yet, expired ones included, newest first."
+      parameter name: :id, in: :path, type: :integer, required: true, description: "Hub ID"
+
+      response "200", "Pending invitations returned successfully" do
+        schema type: :array,
+          items: {
+            type: :object,
+            properties: {
+              id: {type: :integer},
+              email: {type: :string},
+              role: {type: :string, enum: %w[editor admin]},
+              invited_by: {
+                type: :object,
+                nullable: true,
+                properties: {id: {type: :integer}, name: {type: :string, nullable: true}, email: {type: :string}}
+              },
+              expires_at: {type: :string, format: "date-time"},
+              expired: {type: :boolean},
+              created_at: {type: :string, format: "date-time"},
+              user_id: {type: :integer, nullable: true, description: "The account with the invited email address, when one exists"}
+            },
+            required: %w[id email role invited_by expires_at expired created_at user_id]
+          }
+
+        let!(:super_admin) { create(:user, email: "admin@meedan.com") }
+        let(:hub) { create(:hub) }
+        let!(:existing_account) { create(:user, email: "expired@example.com") }
+        let(:id) { hub.id }
+        let!(:pending) { create(:hub_invitation, hub: hub, email: "pending@example.com") }
+        let!(:expired) { create(:hub_invitation, :expired, hub: hub, email: "expired@example.com") }
+        let!(:accepted) { create(:hub_invitation, hub: hub, email: "accepted@example.com").tap { |i| i.update_columns(accepted_at: Time.current) } }
+        let!(:other_hub) { create(:hub_invitation, email: "other@example.com") }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(super_admin, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test! do |response|
+          json = JSON.parse(response.body)
+          expect(json.map { |invitation| invitation["email"] }).to contain_exactly("pending@example.com", "expired@example.com")
+          expect(json.find { |invitation| invitation["email"] == "expired@example.com" }).to include("expired" => true, "user_id" => existing_account.id)
+          expect(json.find { |invitation| invitation["email"] == "pending@example.com" }["user_id"]).to be_nil
+        end
+      end
+
+      response "403", "Forbidden - Not a super admin" do
+        let!(:regular_user) { create(:user, email: "user@example.com") }
+        let(:id) { create(:hub).id }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(regular_user, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test!
+      end
+
+      response "401", "Unauthorized" do
+        let(:id) { create(:hub).id }
+        let(:Authorization) { nil }
+        run_test!
+      end
+    end
+  end
+
+  path "/api/admin/users/{id}" do
+    get "Get a user's account details, hubs, and invitations" do
+      tags "Admin"
+      produces "application/json"
+      security [bearerAuth: []]
+      description "Super admin only. Returns one user's account state, every hub membership, and every invitation sent to their email address in any hub, accepted ones included."
+      parameter name: :id, in: :path, type: :integer, required: true, description: "User ID"
+
+      response "200", "User details returned successfully" do
+        hub_ref = {type: :object, properties: {id: {type: :integer}, name: {type: :string}}, required: %w[id name]}
+        schema type: :object,
+          properties: {
+            id: {type: :integer},
+            name: {type: :string},
+            email: {type: :string},
+            profile_picture_url: {type: :string, nullable: true},
+            created_at: {type: :string, format: "date-time"},
+            confirmed: {type: :boolean},
+            confirmation_sent_at: {type: :string, format: "date-time", nullable: true},
+            unconfirmed_email: {type: :string, nullable: true, description: "A new email address waiting for confirmation"},
+            locked_until: {type: :string, format: "date-time", nullable: true, description: "When an active sign-in lock, set after too many failed attempts, lifts on its own"},
+            failed_attempts: {type: :integer, description: "Failed sign-in attempts since the last successful sign-in"},
+            last_login_at: {type: :string, format: "date-time", nullable: true},
+            last_active_at: {type: :string, format: "date-time", nullable: true},
+            password_changed_at: {type: :string, format: "date-time", nullable: true},
+            super_admin: {type: :boolean},
+            admin_write_access: {type: :boolean},
+            milestones: {
+              type: :object,
+              description: "When the user first reached each step from invitation to using Suwali; null for steps not reached",
+              properties: {
+                invited_at: {type: :string, format: "date-time", nullable: true, description: "Only when an invitation came before the account"},
+                account_created_at: {type: :string, format: "date-time"},
+                email_confirmed_at: {type: :string, format: "date-time", nullable: true},
+                joined_hub_at: {type: :string, format: "date-time", nullable: true, description: "When their first membership was approved"},
+                asked_chatbot_at: {type: :string, format: "date-time", nullable: true, description: "Their first message to the chatbot"}
+              },
+              required: %w[invited_at account_created_at email_confirmed_at joined_hub_at asked_chatbot_at]
+            },
+            memberships: {
+              type: :array,
+              items: {
+                type: :object,
+                properties: {
+                  id: {type: :integer},
+                  hub: {
+                    type: :object,
+                    properties: {id: {type: :integer}, name: {type: :string}, deletion_requested_at: {type: :string, format: "date-time", nullable: true}},
+                    required: %w[id name deletion_requested_at]
+                  },
+                  role: {type: :string, enum: %w[editor admin]},
+                  approved: {type: :boolean},
+                  joined_via_invitation: {type: :boolean},
+                  created_at: {type: :string, format: "date-time"}
+                },
+                required: %w[id hub role approved joined_via_invitation created_at]
+              }
+            },
+            invitations: {
+              type: :array,
+              items: {
+                type: :object,
+                properties: {
+                  id: {type: :integer},
+                  hub: hub_ref,
+                  email: {type: :string},
+                  role: {type: :string, enum: %w[editor admin]},
+                  invited_by: {
+                    type: :object,
+                    nullable: true,
+                    properties: {id: {type: :integer}, name: {type: :string, nullable: true}, email: {type: :string}}
+                  },
+                  expires_at: {type: :string, format: "date-time"},
+                  expired: {type: :boolean},
+                  accepted_at: {type: :string, format: "date-time", nullable: true},
+                  created_at: {type: :string, format: "date-time"}
+                },
+                required: %w[id hub email role invited_by expires_at expired accepted_at created_at]
+              }
+            }
+          },
+          required: %w[id name email created_at confirmed locked_until failed_attempts super_admin admin_write_access milestones memberships invitations]
+
+        let!(:super_admin) { create(:user, email: "admin@meedan.com") }
+        let(:user) { create(:user, email: "ana@example.com") }
+        let(:id) { user.id }
+        let!(:invited_hub) { create(:hub, name: "Invited hub") }
+        let!(:requested_hub) { create(:hub, name: "Requested hub") }
+        let!(:accepted) { create(:hub_invitation, hub: invited_hub, email: user.email).tap { |i| i.update_columns(accepted_at: Time.current) } }
+        let!(:expired) { create(:hub_invitation, :expired, email: user.email) }
+        let!(:someone_else) { create(:hub_invitation, hub: invited_hub, email: "bo@example.com") }
+        let!(:invited_membership) { create(:hub_membership, hub: invited_hub, user: user, approved: true) }
+        let!(:requested_membership) { create(:hub_membership, hub: requested_hub, user: user, approved: false) }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(super_admin, :user, nil)
+          "Bearer #{token}"
+        end
+        let(:locked_at) { 1.minute.ago.change(usec: 0) }
+        before { user.update_columns(locked_at: locked_at, failed_attempts: 10) }
+
+        run_test! do |response|
+          json = JSON.parse(response.body)
+          expect(json).to include("email" => "ana@example.com", "confirmed" => true, "failed_attempts" => 10, "super_admin" => false)
+          expect(Time.zone.parse(json["locked_until"])).to eq(locked_at + User.unlock_in)
+          expect(json["memberships"].map { |m| [m["hub"]["name"], m["approved"], m["joined_via_invitation"]] })
+            .to contain_exactly(["Invited hub", true, true], ["Requested hub", false, false])
+          expect(json["invitations"].map { |i| [i["id"], i["expired"], i["accepted_at"].present?] })
+            .to contain_exactly([accepted.id, false, true], [expired.id, true, false])
+          expect(response.body).not_to include("token")
+        end
+      end
+
+      response "404", "User not found" do
+        let!(:super_admin) { create(:user, email: "admin@meedan.com") }
+        let(:id) { 0 }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(super_admin, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test!
+      end
+
+      response "403", "Forbidden - Not a super admin" do
+        let!(:regular_user) { create(:user, email: "user@example.com") }
+        let(:id) { regular_user.id }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(regular_user, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test!
+      end
+
+      response "401", "Unauthorized" do
+        let(:id) { create(:user).id }
+        let(:Authorization) { nil }
+        run_test!
       end
     end
   end
@@ -2292,6 +2769,136 @@ describe "Admin API" do
             }
           },
           required: %w[data pagination]
+
+        let!(:super_admin) { create(:user, email: "admin@meedan.com") }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(super_admin, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test! do |response|
+          expect(response).to have_http_status(:ok)
+        end
+      end
+
+      response "403", "Forbidden - Not a super admin" do
+        let!(:regular_user) { create(:user, email: "user@example.com") }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(regular_user, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test! do |response|
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+
+      response "401", "Unauthorized" do
+        let(:Authorization) { nil }
+        run_test! do |response|
+          expect(response).to have_http_status(:unauthorized)
+        end
+      end
+    end
+  end
+
+  path "/api/admin/users" do
+    get "Search users" do
+      tags "Admin"
+      produces "application/json"
+      security [bearerAuth: []]
+      description "Super admin only endpoint that returns a page of users, newest first, optionally filtered by a search term matched against email and name."
+      parameter name: :q, in: :query, type: :string, required: false, description: "Case-insensitive text to find in the user's email or name"
+      parameter name: :page, in: :query, type: :integer, required: false, description: "Page number, starting at 1; defaults to the last page"
+      parameter name: :per_page, in: :query, type: :integer, required: false, description: "Users per page, from 1 to 100 (default 100)"
+
+      response "200", "Users returned successfully" do
+        schema type: :object,
+          properties: {
+            data: {
+              type: :array,
+              items: {
+                type: :object,
+                properties: {
+                  id: {type: :integer},
+                  name: {type: :string},
+                  email: {type: :string},
+                  profile_picture_url: {type: :string, nullable: true},
+                  created_at: {type: :string, format: "date-time"},
+                  confirmed: {type: :boolean},
+                  last_active_at: {type: :string, format: "date-time", nullable: true},
+                  hubs: {
+                    type: :array,
+                    items: {
+                      type: :object,
+                      properties: {id: {type: :integer}, name: {type: :string}},
+                      required: %w[id name]
+                    }
+                  }
+                },
+                required: %w[id name email profile_picture_url created_at confirmed last_active_at hubs]
+              }
+            },
+            pagination: {
+              type: :object,
+              properties: {
+                current_page: {type: :integer},
+                per_page: {type: :integer},
+                total_pages: {type: :integer},
+                total_count: {type: :integer}
+              },
+              required: %w[current_page per_page total_pages total_count]
+            }
+          },
+          required: %w[data pagination]
+
+        let!(:super_admin) { create(:user, email: "admin@meedan.com") }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(super_admin, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test! do |response|
+          expect(response).to have_http_status(:ok)
+        end
+      end
+
+      response "403", "Forbidden - Not a super admin" do
+        let!(:regular_user) { create(:user, email: "user@example.com") }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(regular_user, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test! do |response|
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+
+      response "401", "Unauthorized" do
+        let(:Authorization) { nil }
+        run_test! do |response|
+          expect(response).to have_http_status(:unauthorized)
+        end
+      end
+    end
+  end
+
+  path "/api/admin/message-reports/by-hub" do
+    get "Count message reports by hub" do
+      tags "Admin"
+      produces "application/json"
+      security [bearerAuth: []]
+      description "Super admin only endpoint that counts message reports in each hub, most reported first."
+      parameter name: :since, in: :query, schema: {type: :string, format: "date-time"}, required: false, description: "Only count reports made at or after this time"
+
+      response "200", "Report counts returned successfully" do
+        schema type: :array,
+          items: {
+            type: :object,
+            properties: {
+              hub_id: {type: :integer},
+              hub_name: {type: :string},
+              count: {type: :integer}
+            },
+            required: %w[hub_id hub_name count]
+          }
 
         let!(:super_admin) { create(:user, email: "admin@meedan.com") }
         let(:Authorization) do
@@ -2722,9 +3329,10 @@ describe "Admin API" do
             trial_active: {type: :boolean},
             trial_expired: {type: :boolean},
             trial_ends_at: {type: :string, nullable: true, format: "date-time"},
-            invite_code: {type: :string, nullable: true},
             created_at: {type: :string, format: "date-time"},
             users_count: {type: :integer},
+            pending_invitations_count: {type: :integer, description: "Invitations nobody has accepted yet whose link still works"},
+            expired_invitations_count: {type: :integer, description: "Invitations nobody accepted before their link expired"},
             active_external_users_count: {type: :integer},
             max_messages: {type: :integer, nullable: true},
             sources_count: {type: :integer},
@@ -2890,6 +3498,27 @@ describe "Admin API" do
     end
   end
 
+  describe "GET /api/admin/hubs/churned" do
+    let(:super_admin) { create(:user, email: "admin@meedan.com") }
+    let(:regular_user) { create(:user, email: "user@example.com") }
+
+    it "lists hubs deleted while on a free plan" do
+      hub = create(:hub, plan: :free, name: "Doomed Hub")
+      hard_delete_hub!(hub.id)
+
+      get "/api/admin/hubs/churned", headers: auth_headers_for(super_admin)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.map { |row| row["hub_name"] }).to include("Doomed Hub")
+    end
+
+    it "returns forbidden for a user who is not a super admin" do
+      get "/api/admin/hubs/churned", headers: auth_headers_for(regular_user)
+
+      expect(response).to have_http_status(:forbidden)
+    end
+  end
+
   describe "GET /api/admin/statistics" do
     let(:super_admin) { create(:user, email: "admin@meedan.com") }
     let(:regular_user) { create(:user, email: "user@example.com") }
@@ -2902,7 +3531,7 @@ describe "Admin API" do
 
         expect(response).to have_http_status(:ok)
         json = JSON.parse(response.body)
-        expect(json).to include("global_counts", "churned_hubs", "documents_by_sync_status", "messages_by_state", "questions_by_answered", "average_answer_times", "hubs_by_creation_date")
+        expect(json).to include("global_counts", "documents_by_sync_status", "messages_by_state", "questions_by_answered", "average_answer_times", "hubs_by_creation_date")
       end
 
       it "returns global_counts with the expected keys" do
@@ -2912,20 +3541,8 @@ describe "Admin API" do
 
         json = JSON.parse(response.body)
         expect(json["global_counts"].keys).to match_array(
-          %w[hubs sources conversations users external_users documents messages hubs_all_time hubs_churned]
+          %w[hubs sources conversations end_user_conversations internal_conversations users external_users documents messages end_user_messages chatbot_messages internal_messages]
         )
-      end
-
-      it "returns churned_hubs as an array of deleted-while-free hubs" do
-        hub = create(:hub, plan: :free, name: "Doomed Hub")
-        hard_delete_hub!(hub.id)
-        headers = auth_headers_for(super_admin)
-
-        get "/api/admin/statistics", headers: headers
-
-        json = JSON.parse(response.body)
-        expect(json["churned_hubs"]).to be_an(Array)
-        expect(json["churned_hubs"].map { |row| row["hub_name"] }).to include("Doomed Hub")
       end
 
       it "returns documents_by_sync_status as an array of buckets" do
@@ -3042,6 +3659,137 @@ end
 # Tests for Swagger / OpenAPI documentation - statistics endpoint
 
 describe "Admin API statistics" do
+  path "/api/admin/hubs/churned" do
+    get "List churned hubs" do
+      tags "Admin"
+      produces "application/json"
+      security [bearerAuth: []]
+      description "Super admin only. Hubs hard-deleted while still on a free plan, most recently deleted first, read from the audit log."
+
+      response "200", "Churned hubs returned successfully" do
+        schema type: :array,
+          items: {
+            type: :object,
+            properties: {
+              hub_id: {type: :integer},
+              hub_name: {type: :string},
+              organization_name: {type: :string, nullable: true},
+              plan_at_deletion: {type: :string},
+              created_at: {type: :string, format: "date-time"},
+              deleted_at: {type: :string, format: "date-time"}
+            },
+            required: %w[hub_id hub_name organization_name plan_at_deletion created_at deleted_at]
+          }
+
+        let!(:super_admin) { create(:user, email: "admin@meedan.com") }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(super_admin, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test! do |response|
+          expect(JSON.parse(response.body)).to be_an(Array)
+        end
+      end
+
+      response "403", "Forbidden - Not a super admin" do
+        let!(:regular_user) { create(:user, email: "user@example.com") }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(regular_user, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test!
+      end
+
+      response "401", "Unauthorized" do
+        let(:Authorization) { nil }
+        run_test!
+      end
+    end
+  end
+
+  path "/api/admin/totals" do
+    get "Platform totals for reporting" do
+      tags "Admin"
+      produces "application/json"
+      security [bearerAuth: []]
+      description "Super admin only. Counts hubs, organizations, and end-users for a period, including those of hubs since deleted, plus questions and end-user messages in hubs that still exist, read back from the audit log. Without from and to, every total is all time. end_users counts end-users by their first contact, so a period gives the new end-users in it; end_users_reached counts those who messaged in the period."
+      parameter name: :from, in: :query, schema: {type: :string, format: "date-time"}, required: false, description: "Start of the period"
+      parameter name: :to, in: :query, schema: {type: :string, format: "date-time"}, required: false, description: "End of the period; defaults to now"
+
+      response "200", "Totals returned successfully" do
+        schema type: :object,
+          properties: {
+            hubs: {
+              type: :object,
+              description: "Hubs created in the period, split by whether they still exist",
+              properties: {created: {type: :integer}, active: {type: :integer}, deleted: {type: :integer}},
+              required: %w[created active deleted]
+            },
+            organizations: {
+              type: :object,
+              description: "Organizations created in the period, and how many still have a hub",
+              properties: {created: {type: :integer}, active: {type: :integer}},
+              required: %w[created active]
+            },
+            end_users: {
+              type: :object,
+              properties: {
+                total: {type: :integer},
+                by_platform: {type: :object, additionalProperties: {type: :integer}}
+              },
+              required: %w[total by_platform]
+            },
+            end_users_reached: {
+              type: :object,
+              nullable: true,
+              description: "End-users of hubs that still exist who messaged since from; only given when the period ends now",
+              properties: {
+                total: {type: :integer},
+                by_platform: {type: :object, additionalProperties: {type: :integer}}
+              },
+              required: %w[total by_platform]
+            },
+            questions: {
+              type: :object,
+              description: "Questions end-users asked in the period that the chatbot gave an answered verdict on; hubs that still exist only",
+              properties: {total: {type: :integer}, answered: {type: :integer}, unanswered: {type: :integer}},
+              required: %w[total answered unanswered]
+            },
+            end_user_messages: {type: :integer, description: "Messages end-users sent in the period; hubs that still exist only"},
+            end_users_counted_since: {type: :string, format: "date-time", nullable: true, description: "When the audit log began; end-users of hubs deleted before then can't be counted"}
+          },
+          required: %w[hubs organizations end_users end_users_reached questions end_user_messages end_users_counted_since]
+
+        let!(:super_admin) { create(:user, email: "admin@meedan.com") }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(super_admin, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test! do |response|
+          expect(response).to have_http_status(:ok)
+        end
+      end
+
+      response "403", "Forbidden - Not a super admin" do
+        let!(:regular_user) { create(:user, email: "user@example.com") }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(regular_user, :user, nil)
+          "Bearer #{token}"
+        end
+        run_test! do |response|
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+
+      response "401", "Unauthorized" do
+        let(:Authorization) { nil }
+        run_test! do |response|
+          expect(response).to have_http_status(:unauthorized)
+        end
+      end
+    end
+  end
+
   path "/api/admin/statistics" do
     get "Get platform-wide analytics statistics" do
       tags "Admin"
@@ -3061,30 +3809,17 @@ describe "Admin API statistics" do
                 hubs: {type: :integer, description: "Currently-active (live) hub count"},
                 sources: {type: :integer},
                 conversations: {type: :integer},
+                end_user_conversations: {type: :integer, description: "Conversations with end-users on a messaging platform"},
+                internal_conversations: {type: :integer, description: "Conversations hub members had with their chatbot in Suwali"},
                 users: {type: :integer},
                 external_users: {type: :integer},
                 documents: {type: :integer},
                 messages: {type: :integer},
-                hubs_all_time: {type: :integer, description: "Every hub ever created, including hard-deleted ones"},
-                hubs_churned: {type: :integer, description: "Hubs hard-deleted while still on a free plan"}
+                end_user_messages: {type: :integer, description: "Messages end-users sent"},
+                chatbot_messages: {type: :integer, description: "Messages chatbots sent to end-users: answers, notifications, and status messages"},
+                internal_messages: {type: :integer, description: "Messages in hub members' conversations with their chatbot in Suwali"}
               },
-              required: %w[hubs sources conversations users external_users documents messages hubs_all_time hubs_churned]
-            },
-            churned_hubs: {
-              type: :array,
-              description: "Hubs hard-deleted while still on a free plan, most-recently-deleted first",
-              items: {
-                type: :object,
-                properties: {
-                  hub_id: {type: :integer},
-                  hub_name: {type: :string},
-                  organization_name: {type: :string, nullable: true},
-                  plan_at_deletion: {type: :string},
-                  created_at: {type: :string, format: "date-time"},
-                  deleted_at: {type: :string, format: "date-time"}
-                },
-                required: %w[hub_id hub_name organization_name plan_at_deletion created_at deleted_at]
-              }
+              required: %w[hubs sources conversations end_user_conversations internal_conversations users external_users documents messages end_user_messages chatbot_messages internal_messages]
             },
             documents_by_sync_status: {
               type: :array,
@@ -3145,7 +3880,7 @@ describe "Admin API statistics" do
               }
             }
           },
-          required: %w[global_counts churned_hubs documents_by_sync_status messages_by_state questions_by_answered hubs_by_creation_date]
+          required: %w[global_counts documents_by_sync_status messages_by_state questions_by_answered hubs_by_creation_date]
 
         let!(:super_admin) { create(:user, email: "admin@meedan.com") }
         let(:Authorization) do
@@ -3158,7 +3893,7 @@ describe "Admin API statistics" do
         run_test! do |response|
           expect(response).to have_http_status(:ok)
           json = JSON.parse(response.body)
-          expect(json).to include("global_counts", "churned_hubs", "documents_by_sync_status", "messages_by_state", "questions_by_answered", "hubs_by_creation_date")
+          expect(json).to include("global_counts", "documents_by_sync_status", "messages_by_state", "questions_by_answered", "hubs_by_creation_date")
         end
       end
 
@@ -3201,6 +3936,17 @@ describe "Admin API deleted hub detail" do
             plan_at_deletion: {type: :string},
             created_at: {type: :string, format: "date-time"},
             deleted_at: {type: :string, format: "date-time"},
+            milestones: {
+              type: :object,
+              description: "When the hub first reached each step, read from the audit log; null for one not reached yet",
+              properties: {
+                source_added_at: {type: :string, nullable: true, format: "date-time"},
+                second_editor_joined_at: {type: :string, nullable: true, format: "date-time"},
+                messaging_connected_at: {type: :string, nullable: true, format: "date-time"},
+                converted_to_paid_at: {type: :string, nullable: true, format: "date-time"}
+              },
+              required: %w[source_added_at second_editor_joined_at messaging_connected_at converted_to_paid_at]
+            },
             activity: {
               type: :array,
               items: {
@@ -3217,7 +3963,7 @@ describe "Admin API deleted hub detail" do
               }
             }
           },
-          required: %w[hub_id hub_name organization_name plan_at_deletion created_at deleted_at activity]
+          required: %w[hub_id hub_name organization_name plan_at_deletion created_at deleted_at milestones activity]
 
         let!(:super_admin) { create(:user, email: "admin@meedan.com") }
         let(:id) do
@@ -3233,7 +3979,7 @@ describe "Admin API deleted hub detail" do
         run_test! do |response|
           expect(response).to have_http_status(:ok)
           json = JSON.parse(response.body)
-          expect(json).to include("hub_id", "hub_name", "activity")
+          expect(json).to include("hub_id", "hub_name", "milestones", "activity")
         end
       end
 

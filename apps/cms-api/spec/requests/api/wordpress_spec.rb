@@ -3,8 +3,8 @@ require "rails_helper"
 RSpec.describe "WordPress API", type: :request do
   let!(:user) { create(:user) }
   let(:headers) { auth_headers_for(user) }
-  let!(:hub) { create(:hub, users: [user], invite_code: "SOURCE") }
-  let!(:other_hub) { create(:hub, invite_code: "OTHER1") }
+  let!(:hub) { create(:hub, users: [user]) }
+  let!(:other_hub) { create(:hub) }
 
   context "when detecting a WordPress site" do
     it "returns the address of the WordPress site, fetched with the hub's User-Agent" do

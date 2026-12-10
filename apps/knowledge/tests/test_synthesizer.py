@@ -6,7 +6,12 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.runnables import Runnable, RunnableLambda
 
-from app.core.constants import ABBREVIATION_EXPANSION_RULE, ANSWER_TARGET_MAX_CHARS
+from app.core.constants import (
+    ABBREVIATION_EXPANSION_RULE,
+    ANSWER_LENGTH_RULES,
+    ANSWER_TARGET_MAX_CHARS,
+    SYNTHESIS_LENGTH_RULES,
+)
 from app.core.llm_retry import structured_output_chain
 from app.core.output_parsing import TruncatedCompletionError, repair_garbled_json
 from app.models.chat import ErrorType
@@ -15,6 +20,7 @@ from app.services.router.synthesizer import (
     NO_ANSWER_SYNTHESIS_STATUSES,
     ResponseSynthesizer,
     SynthesizedOutput,
+    _neutrality_rules,
     _script_rule,
 )
 
@@ -26,6 +32,39 @@ def test_multi_source_prompt_includes_answer_length_budget() -> None:
 def test_multi_source_prompt_forbids_acronym_expansion() -> None:
     # a bare acronym in a source answer is not licence for the synthesizer to spell it out
     assert ABBREVIATION_EXPANSION_RULE in ResponseSynthesizer.SYNTHESIS_PROMPT
+
+
+def test_neutrality_rules_carry_the_recommendation_rule_only_with_election_guardrails() -> None:
+    generic = _neutrality_rules(2, "source answers", False)
+    assert generic.startswith("2b. In the rule below, the source answers are the passages. ATTRIBUTED CLAIMS")
+    assert "NO PERSONAL RECOMMENDATIONS" not in generic
+    assert "2c." not in generic
+
+    election = _neutrality_rules(3, "sub-query results", True)
+    assert election.startswith(
+        "3b. In the two rules below, the sub-query results are the passages. NO PERSONAL RECOMMENDATIONS"
+    )
+    assert "\n3c. ATTRIBUTED CLAIMS, NEUTRAL VOICE: " in election
+
+
+@patch("app.services.router.synthesizer.create_chat_model")
+@patch("app.services.router.synthesizer.PromptTemplate")
+@patch("app.services.router.synthesizer.ainvoke_with_output_retry")
+@pytest.mark.asyncio
+async def test_subquery_synthesis_renders_neutrality_rules_for_the_hub(
+    mock_ainvoke: AsyncMock,
+    mock_prompt_template: MagicMock,
+    mock_create_chat_model: MagicMock,
+) -> None:
+    mock_ainvoke.return_value = SynthesizedOutput(answer="ok", confidence=0.9)
+    sub_results = [SubQueryResult(sub_query=SubQuery(query="q1", reasoning="r1"), answer="a1")]
+
+    await ResponseSynthesizer().synthesize_from_subqueries("orig", sub_results, election_guardrails=True)
+    assert "NO PERSONAL RECOMMENDATIONS" in mock_ainvoke.call_args[0][0]["neutrality_rules"]
+    assert "{neutrality_rules}" in mock_prompt_template.from_template.call_args[0][0]
+
+    await ResponseSynthesizer().synthesize_from_subqueries("orig", sub_results)
+    assert "NO PERSONAL RECOMMENDATIONS" not in mock_ainvoke.call_args[0][0]["neutrality_rules"]
 
 
 def test_script_rule_empty_without_script() -> None:
@@ -42,7 +81,7 @@ def test_script_rule_names_script_and_forbids_transliteration() -> None:
 @patch("app.services.router.synthesizer.PromptTemplate")
 @patch("app.services.router.synthesizer.ainvoke_with_output_retry")
 @pytest.mark.asyncio
-async def test_subquery_prompt_includes_answer_length_budget(
+async def test_subquery_prompt_follows_the_hub_answer_length(
     mock_ainvoke: AsyncMock,
     mock_prompt_template: MagicMock,
     mock_create_chat_model: MagicMock,
@@ -53,10 +92,15 @@ async def test_subquery_prompt_includes_answer_length_budget(
         SubQueryResult(sub_query=SubQuery(query="q1", reasoning="r1"), answer="a1"),
         SubQueryResult(sub_query=SubQuery(query="q2", reasoning="r2"), answer="a2"),
     ]
-    await ResponseSynthesizer()._synthesize_subquery_results("orig", sub_results, language=None)
+    await ResponseSynthesizer().synthesize_from_subqueries("orig", sub_results)
+    default_rule = mock_ainvoke.call_args[0][0]["answer_length_rule"]
+    await ResponseSynthesizer().synthesize_from_subqueries("orig", sub_results, answer_length="short")
+    short_rule = mock_ainvoke.call_args[0][0]["answer_length_rule"]
 
-    rendered_template = mock_prompt_template.from_template.call_args[0][0]
-    assert f"under {ANSWER_TARGET_MAX_CHARS} characters" in rendered_template
+    assert "{answer_length_rule}" in mock_prompt_template.from_template.call_args[0][0]
+    assert default_rule == ANSWER_LENGTH_RULES["long"]
+    assert short_rule == SYNTHESIS_LENGTH_RULES["short"]
+    assert short_rule != ANSWER_LENGTH_RULES["short"]
 
 
 @patch("app.services.router.synthesizer.create_chat_model")

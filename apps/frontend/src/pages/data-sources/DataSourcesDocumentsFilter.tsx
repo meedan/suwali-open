@@ -20,7 +20,6 @@ import { FilterModal } from './FilterModal';
 import { getDefaultLists, type SyncStatus, syncStatusMessages } from './filterOptions';
 import TopicsFilter from './TopicsFilter';
 
-
 const messages = defineMessages({
   filterDocumentsBy: {
     id: 'global.filterDocumentsBy',
@@ -170,7 +169,7 @@ export const DataSourcesDocumentsFilter = (props: DataSourcesDocumentsFilterProp
             })}
             multipleLabel={(count) => intl.formatMessage({
               id: 'global.teamSelected',
-              defaultMessage: '{count} {count, plural, one {team member} other {team members}} selected',
+              defaultMessage: '{count, plural, one {# team member selected} other {# team members selected}}',
               description: 'Label showing count of selected team members'
             }, { count })}
           >
@@ -181,10 +180,10 @@ export const DataSourcesDocumentsFilter = (props: DataSourcesDocumentsFilterProp
               >
                 <div className={styles.teamSelectItem}>
                   <Avatar
-                    className={styles.editorAvatar}
+                    size="xsmall"
                     name={editor.name}
+                    email={editor.email}
                     picture={editor.profile_picture_url}
-                    fallback={editor?.email.substring(0, 1)}
                   />
                   {editor.name || editor.email}
                 </div>

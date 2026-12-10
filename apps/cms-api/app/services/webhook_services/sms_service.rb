@@ -115,6 +115,10 @@ class WebhookServices::SmsService < WebhookServices::BaseService
     {id: inbound[:external_id], text: inbound[:body], raw: inbound[:raw]}
   end
 
+  def fits_in_message?(text)
+    MessageSenderServices::SmsService.smart_encode(text).length <= MessageSenderServices::SmsService::MAX_BODY_LENGTH
+  end
+
   def platform_name
     "sms"
   end

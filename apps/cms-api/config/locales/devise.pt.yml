@@ -23,16 +23,16 @@ pt:
     mailer:
       confirmation_instructions:
         subject: "Instruções de confirmação"
-        greeting: "Bem-vindo %{email}!"
+        greeting: "Bem-vindo, %{email},"
         instruction: "Você pode confirmar o email da sua conta através do link abaixo:"
         action: "Confirmar minha conta"
       reset_password_instructions:
         subject: "Resetar instruções de senha"
-        greeting: "Olá %{email}!"
+        greeting: "Olá, %{email},"
         instruction: "Alguém solicitou um link para alterar sua senha. Você pode fazer isso através do link abaixo."
         action: "Alterar a minha senha"
-        ignore_note: "Se você não solicitou isso, por favor, ignore este email."
-        unchanged_note: "Sua senha não será alterada até que você acesse o link acima e crie uma nova."
+        ignore_note: "Se você não fez esta solicitação, ignore este e-mail."
+        unchanged_note: "Sua senha só será alterada quando você acessar o link acima e criar uma nova."
       unlock_instructions:
         subject: "Instruções de desbloqueio"
         greeting: "Olá %{email},"
@@ -44,17 +44,17 @@ pt:
       password_change:
         subject: "Senha alterada"
     omniauth_callbacks:
-      failure: "Não foi possível autenticá-lo a partir do %{kind} porque \"%{reason}\"."
+      failure: "Não foi possível autenticar você via %{kind} porque “%{reason}”."
       success: "Autenticado com sucesso pela conta %{kind}."
     passwords:
-      no_token: "Você não pode acessar esta página sem precisar de um email de redefinição de senha. Se você veio de um email de redefinição de senha, verifique se você usou a URL completa fornecida."
+      no_token: "Você só pode acessar esta página pelo link de um e-mail de redefinição de senha. Se você acessou pelo link desse e-mail, verifique se usou a URL completa fornecida."
       send_instructions: "Você receberá um email com instruções sobre como redefinir sua senha em alguns minutos."
       send_paranoid_instructions: "Se o seu endereço de email existir em nosso banco de dados, você receberá um link de recuperação de senha em seu endereço de email em alguns minutos."
       updated: "Sua senha foi alterada com sucesso. Você agora está conectado."
       updated_not_active: "Sua senha foi alterada com sucesso."
     registrations:
-      destroyed: "Tchau! Sua conta foi cancelada com sucesso. Esperamos vê-lo novamente em breve."
-      signed_up: "Bem-vindo! Você se registrou com sucesso."
+      destroyed: "Sua conta foi cancelada com sucesso. Esperamos ver você novamente em breve."
+      signed_up: "Bem-vindo. Seu cadastro foi realizado com sucesso."
       signed_up_but_inactive: "Você se inscreveu com sucesso. No entanto, não foi possível fazer login porque sua conta ainda não foi ativada."
       signed_up_but_locked: "Você se registrou com sucesso. No entanto, não foi possível fazer login porque sua conta está bloqueada."
       signed_up_but_unconfirmed: "Uma mensagem com um link de confirmação foi enviada para o seu endereço de email. Por favor, siga o link para ativar sua conta."

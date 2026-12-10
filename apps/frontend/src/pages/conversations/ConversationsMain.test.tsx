@@ -186,7 +186,7 @@ describe('ConversationsMain', () => {
     renderAt('/hub/1/conversations/audience/9');
     await screen.findByText('Open conversation 9');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Jump to top' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Jump to top' }));
 
     await screen.findByRole('button', { name: 'Conversation 1' });
     expect(screen.getByText('Open conversation 9')).toBeInTheDocument();
@@ -200,7 +200,7 @@ describe('ConversationsMain', () => {
     }) as unknown as Awaited<ReturnType<typeof fetchConversations>>);
     renderAt('/hub/1/conversations/audience/9');
     await screen.findByText('Open conversation 9');
-    fireEvent.click(screen.getByRole('button', { name: 'Jump to top' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Jump to top' }));
     await screen.findByRole('button', { name: 'Conversation 1' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
@@ -244,7 +244,7 @@ describe('ConversationsMain', () => {
     }) as unknown as Awaited<ReturnType<typeof fetchConversations>>);
     const queryClient = renderAt('/hub/1/conversations/audience/9');
     await screen.findByText('Open conversation 9');
-    fireEvent.click(screen.getByRole('button', { name: 'Jump to top' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Jump to top' }));
     await screen.findByRole('button', { name: 'Conversation 1' });
 
     vi.mocked(fetchConversation).mockRejectedValue(new HttpError(404, {}, new Headers()));

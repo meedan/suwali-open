@@ -8,7 +8,7 @@ from typing import Any, cast
 
 from loguru import logger
 
-from app.core.config import Config
+from app.core.settings import Settings, current_settings
 from app.services.router.extractor import EntityExtractor, ExtractedEntity, get_entity_extractor
 from app.services.router.handler import KnowledgeHandler
 from app.services.router.models import HandlerResult, KnowledgeSource, QueryContext
@@ -47,31 +47,31 @@ INTERESTING_PREDICATES = [
 ]
 
 
-def _create_yago_executor(config: Config) -> YAGOQueryExecutor:
+def _create_yago_executor(settings: Settings) -> YAGOQueryExecutor:
     """Create the appropriate YAGO executor based on configuration."""
     executor_config: SPARQLConfig | CypherConfig
 
-    if config.yago_query_backend == "sparql":
-        if not config.yago_sparql_endpoint:
+    if settings.hub.yago_query_backend == "sparql":
+        if not settings.hub.yago_sparql_endpoint:
             raise ValueError("yago_sparql_endpoint is required for SPARQL backend")
         executor_config = SPARQLConfig(
-            endpoint=config.yago_sparql_endpoint,
-            timeout_seconds=config.yago_timeout_seconds,
+            endpoint=settings.hub.yago_sparql_endpoint,
+            timeout_seconds=settings.hub.yago_timeout_seconds,
         )
-    elif config.yago_query_backend == "cypher":
-        if not all([config.yago_neo4j_uri, config.yago_neo4j_username, config.yago_neo4j_password]):
+    elif settings.hub.yago_query_backend == "cypher":
+        if not all([settings.app.yago_neo4j_uri, settings.app.yago_neo4j_username, settings.app.yago_neo4j_password]):
             raise ValueError(
                 "YAGO Cypher backend requires yago_neo4j_uri, yago_neo4j_username, "
                 "and yago_neo4j_password to be configured"
             )
         executor_config = CypherConfig(
-            uri=cast(str, config.yago_neo4j_uri),
-            username=cast(str, config.yago_neo4j_username),
-            password=cast(str, config.yago_neo4j_password),
-            timeout_seconds=config.yago_timeout_seconds,
+            uri=cast(str, settings.app.yago_neo4j_uri),
+            username=cast(str, settings.app.yago_neo4j_username),
+            password=cast(str, settings.app.yago_neo4j_password),
+            timeout_seconds=settings.hub.yago_timeout_seconds,
         )
     else:
-        raise ValueError(f"Unknown YAGO backend: {config.yago_query_backend}. Must be 'sparql' or 'cypher'.")
+        raise ValueError(f"Unknown YAGO backend: {settings.hub.yago_query_backend}. Must be 'sparql' or 'cypher'.")
 
     return get_yago_executor(executor_config)
 
@@ -86,21 +86,22 @@ class YAGOHandler(KnowledgeHandler):
         self,
         extractor: EntityExtractor | None = None,
         executor: YAGOQueryExecutor | None = None,
+        settings: Settings | None = None,
     ) -> None:
-        self.config = Config()
+        self.settings = settings or current_settings()
         self._extractor = extractor
         self._executor = executor
 
     @property
     def extractor(self) -> EntityExtractor:
         if self._extractor is None:
-            self._extractor = get_entity_extractor(self.config.yago_entity_extractor)
+            self._extractor = get_entity_extractor(self.settings.hub.yago_entity_extractor)
         return self._extractor
 
     @property
     def executor(self) -> YAGOQueryExecutor:
         if self._executor is None:
-            self._executor = _create_yago_executor(self.config)
+            self._executor = _create_yago_executor(self.settings)
         return self._executor
 
     @property
@@ -108,7 +109,7 @@ class YAGOHandler(KnowledgeHandler):
         return KnowledgeSource.YAGO
 
     def is_enabled(self) -> bool:
-        return getattr(self.config, "router_enable_yago", False)
+        return self.settings.hub.router_enable_yago
 
     def _retrieve(self, query: str, context: QueryContext, **kwargs: Any) -> HandlerResult:
         logger.info(f"YAGOHandler enriching query: {query[:100]}")
@@ -122,8 +123,8 @@ class YAGOHandler(KnowledgeHandler):
                 success=False,
                 error="Could not identify any entities in the query",
                 metadata={
-                    "extraction_method": self.config.yago_entity_extractor,
-                    "query_backend": self.config.yago_query_backend,
+                    "extraction_method": self.settings.hub.yago_entity_extractor,
+                    "query_backend": self.settings.hub.yago_query_backend,
                 },
             )
 
@@ -140,8 +141,8 @@ class YAGOHandler(KnowledgeHandler):
                 error=str(e),
                 metadata={
                     "entity_text": primary_entity.text,
-                    "extraction_method": self.config.yago_entity_extractor,
-                    "query_backend": self.config.yago_query_backend,
+                    "extraction_method": self.settings.hub.yago_entity_extractor,
+                    "query_backend": self.settings.hub.yago_query_backend,
                 },
             )
 
@@ -153,8 +154,8 @@ class YAGOHandler(KnowledgeHandler):
                 error=f"Could not find '{primary_entity.text}' in YAGO",
                 metadata={
                     "entity_text": primary_entity.text,
-                    "extraction_method": self.config.yago_entity_extractor,
-                    "query_backend": self.config.yago_query_backend,
+                    "extraction_method": self.settings.hub.yago_entity_extractor,
+                    "query_backend": self.settings.hub.yago_query_backend,
                 },
             )
 
@@ -171,8 +172,8 @@ class YAGOHandler(KnowledgeHandler):
                 metadata={
                     "entity_text": primary_entity.text,
                     "resolved_entity": resolved_id,
-                    "extraction_method": self.config.yago_entity_extractor,
-                    "query_backend": self.config.yago_query_backend,
+                    "extraction_method": self.settings.hub.yago_entity_extractor,
+                    "query_backend": self.settings.hub.yago_query_backend,
                 },
             )
 
@@ -185,8 +186,8 @@ class YAGOHandler(KnowledgeHandler):
                 metadata={
                     "entity_text": primary_entity.text,
                     "resolved_entity": resolved_id,
-                    "extraction_method": self.config.yago_entity_extractor,
-                    "query_backend": self.config.yago_query_backend,
+                    "extraction_method": self.settings.hub.yago_entity_extractor,
+                    "query_backend": self.settings.hub.yago_query_backend,
                 },
             )
 
@@ -204,8 +205,8 @@ class YAGOHandler(KnowledgeHandler):
                 "entity_text": primary_entity.text,
                 "resolved_entity": resolved_id,
                 "entity_type": primary_entity.entity_type,
-                "extraction_method": self.config.yago_entity_extractor,
-                "query_backend": self.config.yago_query_backend,
+                "extraction_method": self.settings.hub.yago_entity_extractor,
+                "query_backend": self.settings.hub.yago_query_backend,
                 "facts_retrieved": len(context_snippets),
                 "all_entities": [e.text for e in entities[:5]],
             },

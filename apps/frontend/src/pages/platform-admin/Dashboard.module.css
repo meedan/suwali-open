@@ -10,10 +10,8 @@ main.adminDashboardContainer {
     color: var(--link-color);
   }
 
-  header {
-    display: flex;
-    justify-content: space-between;
-    margin: 0 0 16px;
+  > header {
+    margin-block-end: 16px;
   }
 
   section {
@@ -23,12 +21,18 @@ main.adminDashboardContainer {
     padding: 16px;
 
     h2 {
-      font-size: var(--font-size-20);
+      font-size: var(--font-size-18);
+      font-weight: var(--font-weight-semibold);
       margin-bottom: 12px;
     }
 
+    /* A section header lines its h2 up with controls beside it and carries the spacing itself */
+    header h2 {
+      margin-bottom: 0;
+    }
+
     p {
-      color: var(--text-color-secondary);
+      font: var(--font-14-regular);
       margin-bottom: 20px;
     }
   }
@@ -38,6 +42,7 @@ main.adminDashboardContainer {
 
     ol {
       display: flex;
+      flex-wrap: wrap;
       gap: 4px;
       list-style: none;
       padding: 0;
@@ -59,53 +64,24 @@ main.adminDashboardContainer {
     }
   }
 
-  .exportButtons {
-    align-self: start;
-    display: flex;
-    gap: 12px;
-
-    a {
-      color: var(--color-white-100);
-    }
-  }
-
   .error {
     color: var(--text-color-error);
     font-weight: var(--font-weight-semibold);
     margin-top: 16px;
   }
 
-  .attentionList {
-    border-top: 1px solid var(--border-color-chart);
-    margin-top: 24px;
-    padding-top: 24px;
-
-    h3 {
-      align-items: center;
-      display: flex;
-      font-size: var(--font-size-14);
-      font-weight: var(--font-weight-semibold);
-      gap: 6px;
-      margin-bottom: 8px;
-
-      svg {
-        font-size: var(--font-size-18);
-      }
-    }
-
-    &:first-of-type {
-      border-top: none;
-      margin-top: 0;
-      padding-top: 0;
-    }
+  .attentionList h2 {
+    align-items: center;
+    display: flex;
+    gap: 8px;
   }
 
   .attentionIconPink {
-    color: var(--color-pink-53);
+    color: var(--color-negative);
   }
 
   .attentionIconYellow {
-    color: var(--color-yellow-38);
+    color: var(--color-neutral);
   }
 
   .attentionIconOrange {
@@ -113,6 +89,6 @@ main.adminDashboardContainer {
   }
 
   .attentionIconGray {
-    color: var(--color-gray-49);
+    color: var(--text-color-secondary);
   }
 }

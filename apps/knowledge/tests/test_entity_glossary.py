@@ -3,17 +3,18 @@ from unittest.mock import patch
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
-from app.core.config import Config
+from app.core.hub_config import HubConfig
 from app.core.llm_config import LLMConfig
 from app.services.entity_glossary import EntityGlossaryExtractor, GlossaryEntry
+from tests.conftest import make_settings
 
 _LONG_TEXT = "Misoprostol causes cramps and bleeding that empty the uterus. " * 10
 
 _SCHEMA = "Person, Organization, Medication, Symptom\nRelationships: CAUSES, PREVENTS"
 
 
-def _extractor(config: Config | None = None) -> EntityGlossaryExtractor:
-    return EntityGlossaryExtractor(config=config or Config(), llm_config=LLMConfig())
+def _extractor(config: HubConfig | None = None) -> EntityGlossaryExtractor:
+    return EntityGlossaryExtractor(settings=make_settings(hub=config))
 
 
 def test_extract_normalizes_and_dedupes() -> None:
@@ -58,7 +59,7 @@ def test_glossary_prompt_requires_countries_and_one_shot_named_entities() -> Non
 
 
 def test_extract_caps_at_max_entities() -> None:
-    config = Config().model_copy(update={"entity_glossary_max_entities": 2})
+    config = HubConfig().model_copy(update={"entity_glossary_max_entities": 2})
     raw = [GlossaryEntry(name=f"Entity {i}", label="Concept") for i in range(5)]
     with patch.object(EntityGlossaryExtractor, "_extract_with_llm", return_value=raw):
         entries = _extractor(config).extract(_LONG_TEXT, _SCHEMA)
@@ -104,7 +105,7 @@ def test_extract_returns_empty_on_llm_error() -> None:
 
 def test_extract_with_llm_uses_ingestion_timeout() -> None:
     llm_config = LLMConfig()
-    extractor = EntityGlossaryExtractor(config=Config(), llm_config=llm_config)
+    extractor = EntityGlossaryExtractor(settings=make_settings(llm=llm_config))
 
     with patch("app.services.entity_glossary.create_chat_model") as mock_create_chat_model:
         mock_create_chat_model.return_value = RunnableLambda(lambda _: AIMessage(content='{"entities": []}'))
@@ -117,8 +118,18 @@ def test_extract_with_llm_uses_ingestion_timeout() -> None:
     )
 
 
+def test_extract_with_llm_repairs_markdown_escape_in_output() -> None:
+    # prod Dec 2026: the model copied a markdown escape into a name and both retry attempts failed the same way
+    content = '{"entities": [{"name": "Example\\.org", "label": "Software", "aliases": ["Programs \\& Events"]}]}'
+    with patch("app.services.entity_glossary.create_chat_model") as mock_create_chat_model:
+        mock_create_chat_model.return_value = RunnableLambda(lambda _: AIMessage(content=content))
+        entries = _extractor()._extract_with_llm(_LONG_TEXT, _SCHEMA)
+
+    assert [(e.name, e.label, e.aliases) for e in entries] == [("Example.org", "Software", ["Programs & Events"])]
+
+
 def test_extract_truncates_input_to_max_chars() -> None:
-    config = Config().model_copy(update={"entity_glossary_max_input_chars": 300})
+    config = HubConfig().model_copy(update={"entity_glossary_max_input_chars": 300})
     with patch.object(EntityGlossaryExtractor, "_extract_with_llm", return_value=[]) as mock_llm:
         _extractor(config).extract(_LONG_TEXT, _SCHEMA)
 

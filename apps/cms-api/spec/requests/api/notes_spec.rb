@@ -4,8 +4,8 @@ RSpec.describe "Notes API", type: :request do
   let!(:user) { create(:user) }
   let!(:other_user) { create(:user, email: Faker::Internet.email) }
   let(:headers) { auth_headers_for(user) }
-  let!(:hub) { create(:hub, users: [user], invite_code: "NTBOOK") }
-  let!(:other_hub) { create(:hub, users: [other_user], invite_code: "OTHER2") }
+  let!(:hub) { create(:hub, users: [user]) }
+  let!(:other_hub) { create(:hub, users: [other_user]) }
   let!(:notebook) { create(:notebook, hub: hub, user: user) }
   let!(:other_notebook) { create(:notebook, hub: other_hub, user: other_user) }
 

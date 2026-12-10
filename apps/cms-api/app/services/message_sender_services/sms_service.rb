@@ -2,6 +2,11 @@ class MessageSenderServices::SmsService < MessageSenderServices::BaseService
   # Twilio rejects message bodies longer than 1600 characters
   MAX_BODY_LENGTH = 1600
 
+  # Twilio Smart Encoding expands "…" to "..." after our check, and "…" also forces UCS-2
+  def self.smart_encode(text)
+    text.to_s.gsub("…", "...")
+  end
+
   def send_message
     integration = sms_integration
     return if integration.nil?
@@ -59,8 +64,7 @@ class MessageSenderServices::SmsService < MessageSenderServices::BaseService
   end
 
   def truncate(text, reserve: 0)
-    # Twilio Smart Encoding expands "…" to "..." after our check, and "…" also forces UCS-2
-    text = text.to_s.gsub("…", "...")
+    text = self.class.smart_encode(text)
     limit = MAX_BODY_LENGTH - reserve
     (text.length <= limit) ? text : "#{text.first(limit - 3)}..."
   end

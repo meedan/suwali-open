@@ -263,7 +263,7 @@ const getNodeContent = (data: MessageNodeProps['data']) => {
             title={
               <FormattedMessage
                 id="messageNode.topicNotificationDocuments"
-                defaultMessage="{count, plural, one {# document} other {# documents}} in this notification"
+                defaultMessage="{count, plural, one {# document in this notification} other {# documents in this notification}}"
                 description="Header for the list of documents a topic notification was sent about"
                 tagName="span"
                 values={{ count: data.dataSourceItems.length }}

@@ -340,6 +340,29 @@
         89
       ],
       "note": "sort_by is validated against an allowlist in sanitize_sort_by before use"
+    },
+    {
+      "warning_type": "Mass Assignment",
+      "warning_code": 105,
+      "fingerprint": "87c19a0b69fad483298bd38b62deaa0104709f65aa1fb567367068f04e4ec5d3",
+      "check_name": "PermitAttributes",
+      "message": "Potentially dangerous key allowed for mass assignment",
+      "file": "app/controllers/api/hub_invitations_controller.rb",
+      "line": 40,
+      "link": "https://brakemanscanner.org/docs/warning_types/mass_assignment/",
+      "code": "params.require(:invitation).permit(:email, :role)",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "Api::HubInvitationsController",
+        "method": "invitation_params"
+      },
+      "user_input": ":role",
+      "confidence": "Medium",
+      "cwe_id": [
+        915
+      ],
+      "note": "Admin-only endpoint; admins choose the invited role, which the enum validates"
     }
   ],
   "brakeman_version": "8.0.4"

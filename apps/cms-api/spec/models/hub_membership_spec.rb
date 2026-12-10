@@ -15,14 +15,6 @@ RSpec.describe HubMembership, type: :model do
       .and change(Conversation, :count).by(1)
   end
 
-  it "refreshes hub invite code when membership is deleted" do
-    hub = create(:hub)
-    hub_membership = create(:hub_membership, hub: hub)
-    old_code = hub.invite_code
-    hub_membership.destroy!
-    expect(hub.reload.invite_code).not_to eq(old_code)
-  end
-
   it "returns onboarding tasks as boolean fields" do
     user = create(:user, name: "")
     hub = create(:hub)
@@ -77,8 +69,21 @@ RSpec.describe HubMembership, type: :model do
         membership.update!(approved: false)
       end
 
+      it "asks the hub's admins to approve a request to join" do
+        hub = create(:hub_membership, role: :admin).hub
+        mailer = double(deliver_later: nil)
+        expect(HubMailer).to receive(:join_request).and_return(mailer)
+        create(:hub_membership, hub: hub, approved: false)
+      end
+
+      it "does not notify admins of someone who joins already approved" do
+        hub = create(:hub_membership, role: :admin).hub
+        expect(HubMailer).not_to receive(:join_request)
+        create(:hub_membership, hub: hub, approved: true)
+      end
+
       it "does not notify admins if new user is added as admin (upon new hub creation)" do
-        expect(HubMailer).not_to receive(:join_with_invite_code)
+        expect(HubMailer).not_to receive(:join_request)
         create(:hub_membership, role: :admin, approved: true)
       end
     end

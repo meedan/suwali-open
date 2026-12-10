@@ -1,15 +1,14 @@
 require "rails_helper"
 
 RSpec.describe "User Registration API", type: :request do
-  let!(:hub) { create(:hub, invite_code: "ABC123") }
+  let!(:hub) { create(:hub) }
 
   let(:valid_attributes) do
     {
       user: {
         email: "user@example.com",
         password: "password123@",
-        password_confirmation: "password123@",
-        invite_code: "ABC123"
+        password_confirmation: "password123@"
       }
     }
   end
@@ -19,8 +18,7 @@ RSpec.describe "User Registration API", type: :request do
       user: {
         email: "invalid",
         password: "short",
-        password_confirmation: "wrong",
-        invite_code: "ABC123"
+        password_confirmation: "wrong"
       }
     }
   end
@@ -32,7 +30,14 @@ RSpec.describe "User Registration API", type: :request do
     expect(response.parsed_body["message"]).to include("check your email")
     user = User.find_by(email: "user@example.com")
     expect(user).to be_present
-    expect(user.hubs).to include(hub)
+    expect(user.hubs).to be_empty
+  end
+
+  it "ignores an invite code from a client that still sends one" do
+    post "/api/signup", params: {user: valid_attributes[:user].merge(invite_code: "ABC123")}, as: :json
+
+    expect(response).to have_http_status(:ok)
+    expect(User.find_by(email: "user@example.com").hubs).to be_empty
   end
 
   it "returns same generic message when email already exists" do
@@ -68,77 +73,125 @@ RSpec.describe "User Registration API", type: :request do
     expect(response.parsed_body["errors"]).to be_present
   end
 
-  it "fails to register a new user if invite code is invalid" do
-    post "/api/signup", params: {user: valid_attributes[:user].merge({invite_code: "XYZ987"})}, as: :json
-
-    expect(response).to have_http_status(:unprocessable_content)
-    expect(response.parsed_body["errors"][0]).to include("invite code")
-  end
-
-  describe "wrong invite code observability" do
-    it "logs warning with context when invite code is wrong" do
-      expect(LogService).to receive(:log).with(:info, "RegistrationsController", anything)
-      expect(LogService).to receive(:log).with(:warn, "RegistrationsController", a_string_including("Invalid invite code attempt"))
-
-      post "/api/signup", params: {user: valid_attributes[:user].merge({invite_code: "WRONG1"})}, as: :json
-
-      expect(response).to have_http_status(:unprocessable_content)
+  describe "with an invitation" do
+    let(:invited_hub) { create(:hub) }
+    let!(:invitation) { create(:hub_invitation, hub: invited_hub, email: "invited@example.com", role: :admin) }
+    let!(:token) { invitation.issue_token! }
+    let(:params) do
+      {user: {email: "Invited@example.com", password: "password123@", password_confirmation: "password123@", invitation_token: token}}
     end
 
-    it "reports to Sentry when invite code is wrong" do
-      allow(Sentry).to receive(:capture_message)
+    it "creates a confirmed user in the invited hub with the invited role" do
+      post "/api/signup", params: params, as: :json
 
-      post "/api/signup", params: {user: valid_attributes[:user].merge({invite_code: "WRONG2"})}, as: :json
-
-      expect(Sentry).to have_received(:capture_message).with(
-        "Invalid invite code attempt",
-        hash_including(
-          level: :warning,
-          extra: hash_including(
-            endpoint: "/api/signup"
-          )
-        )
-      )
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body["message"]).to eq(I18n.t(:message_registration_invitation_accepted))
+      user = User.find_by(email: "invited@example.com")
+      expect(user).to be_confirmed
+      expect(user.hub_memberships.find_by(hub: invited_hub)).to have_attributes(role: "admin", approved: true)
+      expect(invitation.reload.accepted_at).to be_present
     end
-  end
 
-  # Tests for bug fix: Registration should be atomic
-  context "transaction rollback on failure" do
-    it "does not create user when HubMembership creation fails" do
-      # Stub HubMembership.create! to raise validation error
-      allow(HubMembership).to receive(:create!).and_raise(
-        ActiveRecord::RecordInvalid.new(HubMembership.new)
-      )
-
+    it "does not send a confirmation email" do
       expect {
-        post "/api/signup", params: valid_attributes, as: :json
+        post "/api/signup", params: params, as: :json
+      }.not_to change { ActionMailer::Base.deliveries.count }
+
+      expect(User.find_by(email: "invited@example.com").confirmation_sent_at).to be_nil
+    end
+
+    it "refuses an email other than the invited one" do
+      expect {
+        post "/api/signup", params: params.deep_merge(user: {email: "someone-else@example.com"}), as: :json
       }.not_to change(User, :count)
 
       expect(response).to have_http_status(:unprocessable_content)
-      expect(User.find_by(email: "user@example.com")).to be_nil
+      expect(response.parsed_body["errors"]).to eq([I18n.t(:error_invitation_invalid)])
     end
 
-    it "rolls back user creation if HubMembership uniqueness constraint is violated" do
-      # Create a user with membership first
-      user = create(:user, email: "existing@example.com")
-      create(:hub_membership, user: user, hub: hub)
+    it "refuses an expired invitation" do
+      invitation.update_columns(expires_at: 1.minute.ago)
 
-      # Try to create duplicate membership by stubbing to force error after user save
-      allow_any_instance_of(User).to receive(:id).and_return(user.id)
+      expect { post "/api/signup", params: params, as: :json }.not_to change(User, :count)
+      expect(response).to have_http_status(:unprocessable_content)
+    end
 
-      initial_user_count = User.count
+    it "refuses an invitation to a hub being deleted" do
+      invited_hub.update_columns(deletion_in_progress: true)
 
-      post "/api/signup", params: {
-        user: valid_attributes[:user].merge(email: "new@example.com")
-      }, as: :json
+      expect { post "/api/signup", params: params, as: :json }.not_to change(User, :count)
+      expect(response).to have_http_status(:unprocessable_content)
+    end
 
-      # Due to transaction, either both succeed or both fail
-      expect(response.status).to be_in([200, 422])
+    it "refuses an invitation that was already accepted" do
+      invitation.update_columns(accepted_at: Time.current)
 
-      # If failed, user count should not increase
-      if response.status == 422
-        expect(User.count).to eq(initial_user_count)
-      end
+      expect { post "/api/signup", params: params, as: :json }.not_to change(User, :count)
+      expect(response).to have_http_status(:unprocessable_content)
+    end
+
+    it "refuses an unknown token" do
+      post "/api/signup", params: params.deep_merge(user: {invitation_token: "unknown"}), as: :json
+
+      expect(response).to have_http_status(:unprocessable_content)
+    end
+
+    it "keeps the generic response when the email already has an account" do
+      create(:user, email: "invited@example.com")
+
+      post "/api/signup", params: params, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body["message"]).to eq(I18n.t(:message_registration_check_email))
+      expect(invitation.reload.accepted_at).to be_nil
+    end
+
+    it "creates no user when the invitation stops being acceptable after it was found" do
+      allow(HubInvitation).to receive(:find_active_by_token).and_return(invitation)
+      allow(invitation).to receive(:accept!).and_raise(HubInvitation::NotAcceptable)
+
+      expect { post "/api/signup", params: params, as: :json }.not_to change(User, :count)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.parsed_body["errors"]).to eq([I18n.t(:error_invitation_invalid)])
+    end
+
+    it "claims an account for the invited email that was never confirmed" do
+      existing = create(:user, email: "invited@example.com", password: "oldpassword1@", password_confirmation: "oldpassword1@", confirmed_at: nil)
+
+      expect { post "/api/signup", params: params, as: :json }.not_to change(User, :count)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body["message"]).to eq(I18n.t(:message_registration_invitation_accepted))
+      existing.reload
+      expect(existing).to be_confirmed
+      expect(existing.valid_password?("password123@")).to be(true)
+      expect(existing.hub_memberships.find_by(hub: invited_hub)).to have_attributes(role: "admin", approved: true)
+      expect(invitation.reload.accepted_at).to be_present
+    end
+  end
+
+  # Registration is atomic: the user and their invited membership are created together or not at all
+  context "transaction rollback on failure" do
+    let(:invited_hub) { create(:hub) }
+    let!(:invitation) { create(:hub_invitation, hub: invited_hub, email: "invited@example.com") }
+    let(:params) do
+      {user: {email: "invited@example.com", password: "password123@", password_confirmation: "password123@", invitation_token: invitation.issue_token!}}
+    end
+
+    it "does not create the user when joining the hub fails" do
+      allow_any_instance_of(HubInvitation).to receive(:accept!).and_raise(ActiveRecord::RecordInvalid.new(HubMembership.new))
+
+      expect { post "/api/signup", params: params, as: :json }.not_to change(User, :count)
+      expect(response).to have_http_status(:unprocessable_content)
+    end
+
+    it "does not create the user when the invitation stops being acceptable while signing up" do
+      allow_any_instance_of(HubInvitation).to receive(:accept!).and_raise(HubInvitation::NotAcceptable)
+
+      expect { post "/api/signup", params: params, as: :json }.not_to change(User, :count)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.parsed_body["errors"]).to eq([I18n.t(:error_invitation_invalid)])
     end
 
     it "handles after_commit callback failures gracefully" do
@@ -149,31 +202,16 @@ RSpec.describe "User Registration API", type: :request do
 
       # The registration should still succeed because callback errors are caught
       expect {
-        post "/api/signup", params: valid_attributes, as: :json
+        post "/api/signup", params: params, as: :json
       }.to change(User, :count).by(1)
         .and change(HubMembership, :count).by(1)
 
       expect(response).to have_http_status(:ok)
-      user = User.find_by(email: "user@example.com")
-      expect(user).to be_present
-      expect(user.hubs).to include(hub)
+      expect(User.find_by(email: "invited@example.com").hubs).to include(invited_hub)
     end
   end
 
   context "atomicity guarantees" do
-    it "ensures user and hub membership are created together or not at all" do
-      # This test verifies the transaction wrapper works correctly
-
-      # Scenario 1: Both succeed
-      post "/api/signup", params: valid_attributes, as: :json
-      expect(response).to have_http_status(:ok)
-
-      user = User.find_by(email: "user@example.com")
-      expect(user).to be_present
-      expect(user.hub_memberships.count).to eq(1)
-      expect(user.hubs).to include(hub)
-    end
-
     it "sends confirmation email only after successful transaction" do
       # Clear any previous emails
       ActionMailer::Base.deliveries.clear
@@ -209,17 +247,16 @@ describe "Registrations API" do
               email: {type: :string, example: "foo@bar.test"},
               password: {type: :string, example: "foobar123@"},
               password_confirmation: {type: :string, example: "foobar123@"},
-              invite_code: {type: :string, example: "ABC123"}
+              invitation_token: {type: :string, description: "Token from an invitation email. The email must be the invited one; the account is then confirmed and joins the hub"}
             },
-            required: ["email", "password", "password_confirmation", "invite_code"]
+            required: ["email", "password", "password_confirmation"]
           }
         },
         required: ["user"]
       }
 
       response "200", "Registration received" do
-        let!(:hub) { create(:hub, invite_code: "ABC123") }
-        let(:user) { {"user" => {email: "foo@bar.test", password: "foobar123@", password_confirmation: "foobar123@", invite_code: "ABC123"}} }
+        let(:user) { {"user" => {email: "foo@bar.test", password: "foobar123@", password_confirmation: "foobar123@"}} }
         let(:Authorization) { nil }
         run_test! do |response|
           expect(response).to have_http_status(:ok)
@@ -227,7 +264,7 @@ describe "Registrations API" do
       end
 
       response "422", "Invalid request" do
-        let(:user) { {"user" => {email: "foo", password: "bar", password_confirmation: "test", invite_code: "test"}} }
+        let(:user) { {"user" => {email: "foo", password: "bar", password_confirmation: "test"}} }
         let(:Authorization) { nil }
         run_test! do |response|
           expect(response).to have_http_status(:unprocessable_content)

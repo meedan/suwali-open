@@ -23,25 +23,53 @@ RSpec.describe HubMailer, type: :mailer do
     end
   end
 
-  describe "join_with_invite_code" do
-    let(:hub) { create(:hub) }
-    let!(:admin_membership) { create(:hub_membership, hub: hub, role: :admin) }
-    let(:admin_email) { hub.admins.first.email }
-    let(:user) { create(:user) }
+  describe "invitation" do
+    let(:hub) { create(:hub, name: "Newsroom") }
+    let(:inviter) { create(:user, name: "Ada <b>Admin</b>") }
+    let(:invitation) { create(:hub_invitation, hub: hub, invited_by: inviter, email: "person@example.com") }
 
-    before do
-      ActionMailer::Base.deliveries.clear
+    it "sends a working invitation link to the invited email" do
+      mail = HubMailer.invitation(invitation)
+
+      expect(mail.to).to eq(["person@example.com"])
+      expect(mail.subject).to eq("You’re invited to join Newsroom on Suwali")
+      url_prefix = Regexp.escape("#{ENV.fetch("FRONTEND_URL", "http://localhost:5173")}/invite?token=")
+      token = mail.body.encoded[%r{#{url_prefix}([\w-]+)}, 1]
+      expect(HubInvitation.find_active_by_token(token)).to eq(invitation)
     end
 
-    it "sends join with invite code email to hub admins" do
-      mail = HubMailer.join_with_invite_code(hub, user)
+    it "shows the full link as well as the button" do
+      mail = HubMailer.invitation(invitation)
 
-      expect(mail.to).to eq([admin_email])
-      expect(mail.subject).to match(/A new editor has joined/i)
-      expect(mail.body.encoded).to include(hub.name)
-      expect(mail.body.encoded).to include(
-        "#{ENV.fetch("FRONTEND_URL", "http://localhost:5173")}/dashboard?hubSettings=team"
-      )
+      url = mail.body.encoded[%r{href="([^"]*/invite\?token=[\w-]+)"}, 1]
+      expect(mail.body.encoded).to include(">#{url}</a>")
+    end
+
+    it "names the inviter by email when they have no name" do
+      inviter.update!(name: "")
+
+      expect(HubMailer.invitation(invitation).body.encoded).to include("<strong>#{inviter.email}</strong> invited you")
+    end
+
+    it "sends nothing once the invitation was accepted" do
+      invitation.update_columns(accepted_at: Time.current)
+
+      expect(HubMailer.invitation(invitation).message).to be_a(ActionMailer::Base::NullMail)
+    end
+
+    it "escapes the inviter's name" do
+      mail = HubMailer.invitation(invitation)
+
+      expect(mail.body.encoded).to include("Ada &lt;b&gt;Admin&lt;/b&gt;")
+      expect(mail.body.encoded).not_to include("<b>Admin</b>")
+    end
+
+    it "leaves the inviter out once they are gone" do
+      invitation.update_columns(invited_by_id: nil)
+
+      mail = HubMailer.invitation(invitation.reload)
+
+      expect(mail.body.encoded).to include("You’ve been invited to join")
     end
   end
 

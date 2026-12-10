@@ -13,7 +13,7 @@
     background-color: var(--color-green-10);
 
     .hintBoxIcon {
-      color: var(--color-green-33);
+      color: var(--color-positive);
     }
   }
 
@@ -21,7 +21,7 @@
     background-color: var(--color-pink-10);
 
     .hintBoxIcon {
-      color: var(--color-pink-53);
+      color: var(--color-negative);
     }
   }
 
@@ -37,7 +37,7 @@
     background-color: var(--color-yellow-10);
 
     .hintBoxIcon {
-      color: var(--color-yellow-38);
+      color: var(--color-neutral);
     }
   }
 
@@ -51,8 +51,10 @@
 
   .hintBoxContent {
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: 10px;
+    min-width: 0;
   }
 
   .hintBoxBody {

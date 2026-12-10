@@ -4,8 +4,8 @@ RSpec.describe "Notebook items API", type: :request do
   let!(:user) { create(:user) }
   let(:other_user) { create(:user, email: Faker::Internet.email) }
   let(:headers) { auth_headers_for(user) }
-  let!(:hub) { create(:hub, users: [user], invite_code: "NBITEM", contribution_code: "#contrib1000") }
-  let!(:other_hub) { create(:hub, users: [other_user], invite_code: "OTHERH", contribution_code: "#contrib2000") }
+  let!(:hub) { create(:hub, users: [user], contribution_code: "#contrib1000") }
+  let!(:other_hub) { create(:hub, users: [other_user], contribution_code: "#contrib2000") }
   let!(:notebook) { create(:notebook, hub: hub, user: user) }
   let!(:other_notebook) { create(:notebook, hub: other_hub, user: other_user) }
   let!(:conversation) { create(:conversation, hub: hub, participant: create(:hub_membership, hub: hub).user) }

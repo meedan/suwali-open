@@ -6,8 +6,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { Notebook } from '@customTypes/notebook';
 
-import { getUserFallback } from '@helpers/user';
-
 import {
   fetchNotebookSummary,
   publishNotebook,
@@ -286,11 +284,10 @@ const NotebookSummaryPanel = ({
           <header>
             <div className={styles.main}>
               <Avatar
-                className={styles.headerIcon}
-                editor
+                stroke
                 picture={notebook.user?.profile_picture_url}
                 name={notebook.user?.name}
-                fallback={getUserFallback(notebook.user?.name, notebook.user?.email)}
+                email={notebook.user?.email}
               />
               {caption(notebook.summary_updated_at)}
             </div>

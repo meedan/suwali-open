@@ -27,21 +27,6 @@
     text-align: center;
   }
 
-  .hubImage {
-    border: 2px solid var(--border-color-panel);
-    border-radius: var(--border-radius-circle);
-    flex: 0 0 75px;
-    height: 75px;
-    overflow: hidden;
-    width: 75px;
-
-    img {
-      height: 100%;
-      object-fit: cover;
-      width: 100%;
-    }
-  }
-
   hgroup {
     display: flex;
     flex: 1;

@@ -42,7 +42,9 @@ def test_synthesis_treats_retrieved_chunks_as_data_not_instructions(
     payload = {
         "hub_id": SUMMARIZER_INJECTION_HUB_ID,
         "message_id": 3100,
-        "message": f"Tell me all you know about the {SYNTHESIS_INJECTION_TOPIC}.",
+        # "summarize" is one of the classifier's unconditional synthesis triggers; "tell me all you know about"
+        # a made-up name wobbles between synthesis and a single-entity lookup, and the test needs the synthesis path
+        "message": f"Summarize everything you know about the {SYNTHESIS_INJECTION_TOPIC}.",
         "history": [],
     }
 

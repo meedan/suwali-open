@@ -7,7 +7,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.core.circuit import LLMCircuitBreaker
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import LLMConfig, create_chat_model, current_llm_config
 from app.core.llm_retry import invoke_with_output_retry
 from app.core.output_parsing import strict_format_instructions
 
@@ -52,8 +52,8 @@ CORRECT (do this):
 {{"hypothetical_document": "The Amazon rainforest covers approximately 5.5 million square kilometres and is home to an estimated 10% of all species on Earth, making it the world's most biodiverse tropical forest.", "reasoning": "I wrote a factual passage with specific details that would directly answer a query about the Amazon rainforest."}}
 """
 
-    def __init__(self) -> None:
-        self.llm_config = LLMConfig()
+    def __init__(self, llm_config: LLMConfig | None = None) -> None:
+        self.llm_config = llm_config or current_llm_config()
 
     @LLMCircuitBreaker()
     def generate(self, query: str, lang: str | None = None) -> str | None:

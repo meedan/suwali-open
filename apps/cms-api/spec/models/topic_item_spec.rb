@@ -27,8 +27,8 @@ RSpec.describe TopicItem, type: :model do
     end
   end
 
-  it "enqueues a subscription notification when a public-source document is tagged" do
-    document = create(:document, source: create(:source, source_type: :rss_feed))
+  it "enqueues a subscription notification when a document with a public_url is tagged" do
+    document = create(:document, :with_public_url)
     topic = create(:topic, hub: document.hub)
 
     expect {
@@ -37,7 +37,7 @@ RSpec.describe TopicItem, type: :model do
   end
 
   it "does not enqueue a notification when created within without_notifications" do
-    document = create(:document, source: create(:source, source_type: :rss_feed))
+    document = create(:document, :with_public_url)
     topic = create(:topic, hub: document.hub)
 
     expect {
@@ -48,7 +48,7 @@ RSpec.describe TopicItem, type: :model do
   end
 
   it "does not enqueue a notification for a record marked to skip them, even when it is committed later" do
-    document = create(:document, source: create(:source, source_type: :rss_feed))
+    document = create(:document, :with_public_url)
     topic = create(:topic, hub: document.hub)
 
     expect {
@@ -57,7 +57,7 @@ RSpec.describe TopicItem, type: :model do
   end
 
   it "resumes enqueuing notifications after without_notifications returns" do
-    document = create(:document, source: create(:source, source_type: :rss_feed))
+    document = create(:document, :with_public_url)
     topic = create(:topic, hub: document.hub)
     other_topic = create(:topic, hub: document.hub)
 
@@ -73,7 +73,7 @@ RSpec.describe TopicItem, type: :model do
   it "does not enqueue for items that never produce notifications" do
     hub = create(:hub)
     topic = create(:topic, hub: hub)
-    private_document = create(:document, source: create(:source, hub: hub, source_type: :uploaded_files))
+    private_document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed), public_url: nil)
     notebook = create(:notebook, hub: hub)
 
     expect {

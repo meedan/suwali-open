@@ -4,8 +4,8 @@ RSpec.describe "Messaging Integrations API", type: :request do
   let!(:user) { create(:user) }
   let!(:other_user) { create(:user, email: Faker::Internet.email) }
   let(:headers) { auth_headers_for(user) }
-  let!(:hub) { create(:hub, users: [user], invite_code: "MSGINT") }
-  let!(:other_hub) { create(:hub, users: [other_user], invite_code: "OTHRMSG") }
+  let!(:hub) { create(:hub, users: [user]) }
+  let!(:other_hub) { create(:hub, users: [other_user]) }
 
   let(:valid_attributes_for_telegram) do
     {

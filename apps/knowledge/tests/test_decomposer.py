@@ -62,14 +62,12 @@ def mock_classification() -> ClassificationResult:
     )
 
 
-@patch("app.services.router.decomposer.Config")
-@patch("app.services.router.decomposer.LLMConfig")
+@patch("app.services.router.decomposer.current_settings")
 async def test_non_question_intent_skips_decomposition_llm(
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
 ) -> None:
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_enable_decomposition = True
 
     classification = ClassificationResult(
@@ -85,16 +83,14 @@ async def test_non_question_intent_skips_decomposition_llm(
     assert "speak_to_person" in result.reasoning
 
 
-@patch("app.services.router.decomposer.Config")
-@patch("app.services.router.decomposer.LLMConfig")
+@patch("app.services.router.decomposer.current_settings")
 async def test_decomposition_disabled_via_config(
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_classification: ClassificationResult,
 ) -> None:
     """When decomposition is disabled in config, should not decompose."""
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_enable_decomposition = False
 
     decomposer = QueryDecomposer()
@@ -105,15 +101,13 @@ async def test_decomposition_disabled_via_config(
     assert len(result.sub_queries) == 0
 
 
-@patch("app.services.router.decomposer.Config")
-@patch("app.services.router.decomposer.LLMConfig")
+@patch("app.services.router.decomposer.current_settings")
 async def test_short_query_not_decomposed(
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_classification: ClassificationResult,
 ) -> None:
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_enable_decomposition = True
 
     decomposer = QueryDecomposer()
@@ -124,8 +118,7 @@ async def test_short_query_not_decomposed(
     assert len(result.sub_queries) == 0
 
 
-@patch("app.services.router.decomposer.Config")
-@patch("app.services.router.decomposer.LLMConfig")
+@patch("app.services.router.decomposer.current_settings")
 @patch("app.services.router.decomposer.create_chat_model")
 @patch("app.services.router.decomposer.PydanticOutputParser")
 @patch("app.services.router.decomposer.PromptTemplate.from_template")
@@ -133,13 +126,12 @@ async def test_decompose_multi_intent_query(
     mock_prompt_from_template: MagicMock,
     mock_parser_factory: MagicMock,
     mock_create: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_classification: ClassificationResult,
 ) -> None:
     """Multi-intent queries should be decomposed into sub-queries."""
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_enable_decomposition = True
     mock_config.router_decomposition_max_subqueries = 5
 
@@ -184,8 +176,7 @@ async def test_decompose_multi_intent_query(
     assert result.reasoning == "Multi-intent query requiring separate lookups"
 
 
-@patch("app.services.router.decomposer.Config")
-@patch("app.services.router.decomposer.LLMConfig")
+@patch("app.services.router.decomposer.current_settings")
 @patch("app.services.router.decomposer.create_chat_model")
 @patch("app.services.router.decomposer.PydanticOutputParser")
 @patch("app.services.router.decomposer.PromptTemplate.from_template")
@@ -193,13 +184,12 @@ async def test_simple_query_not_decomposed(
     mock_prompt_from_template: MagicMock,
     mock_parser_factory: MagicMock,
     mock_create: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_classification: ClassificationResult,
 ) -> None:
     """Simple queries should not be decomposed."""
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_enable_decomposition = True
 
     (
@@ -232,8 +222,7 @@ async def test_simple_query_not_decomposed(
     assert "single-intent" in result.reasoning.lower()
 
 
-@patch("app.services.router.decomposer.Config")
-@patch("app.services.router.decomposer.LLMConfig")
+@patch("app.services.router.decomposer.current_settings")
 @patch("app.services.router.decomposer.create_chat_model")
 @patch("app.services.router.decomposer.PydanticOutputParser")
 @patch("app.services.router.decomposer.PromptTemplate.from_template")
@@ -241,13 +230,12 @@ async def test_max_subqueries_limit_enforced(
     mock_prompt_from_template: MagicMock,
     mock_parser_factory: MagicMock,
     mock_create: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_classification: ClassificationResult,
 ) -> None:
     """Should limit sub-queries to configured maximum."""
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_enable_decomposition = True
     mock_config.router_decomposition_max_subqueries = 3
 
@@ -286,8 +274,7 @@ async def test_max_subqueries_limit_enforced(
     assert len(result.sub_queries) == 3
 
 
-@patch("app.services.router.decomposer.Config")
-@patch("app.services.router.decomposer.LLMConfig")
+@patch("app.services.router.decomposer.current_settings")
 @patch("app.services.router.decomposer.create_chat_model")
 @patch("app.services.router.decomposer.PydanticOutputParser")
 @patch("app.services.router.decomposer.PromptTemplate.from_template")
@@ -295,13 +282,12 @@ async def test_llm_failure_returns_no_decomposition(
     mock_prompt_from_template: MagicMock,
     mock_parser_factory: MagicMock,
     mock_create: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_classification: ClassificationResult,
 ) -> None:
     """LLM failures should result in no decomposition."""
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_enable_decomposition = True
 
     (
@@ -329,8 +315,7 @@ async def test_llm_failure_returns_no_decomposition(
     assert len(result.sub_queries) == 0
 
 
-@patch("app.services.router.decomposer.Config")
-@patch("app.services.router.decomposer.LLMConfig")
+@patch("app.services.router.decomposer.current_settings")
 @patch("app.services.router.decomposer.create_chat_model")
 @patch("app.services.router.decomposer.PydanticOutputParser")
 @patch("app.services.router.decomposer.PromptTemplate.from_template")
@@ -338,12 +323,11 @@ async def test_decomposer_retries_once_when_first_llm_response_empty(
     mock_prompt_from_template: MagicMock,
     mock_parser_factory: MagicMock,
     mock_create: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_classification: ClassificationResult,
 ) -> None:
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_enable_decomposition = True
 
     mock_prompt = MagicMock()
@@ -387,8 +371,7 @@ async def test_decomposer_retries_once_when_first_llm_response_empty(
     assert not result.should_decompose
 
 
-@patch("app.services.router.decomposer.Config")
-@patch("app.services.router.decomposer.LLMConfig")
+@patch("app.services.router.decomposer.current_settings")
 @patch("app.services.router.decomposer.create_chat_model")
 @patch("app.services.router.decomposer.PydanticOutputParser")
 @patch("app.services.router.decomposer.PromptTemplate.from_template")
@@ -396,12 +379,11 @@ async def test_decomposer_two_empty_llm_responses_skip_decomposition(
     mock_prompt_from_template: MagicMock,
     mock_parser_factory: MagicMock,
     mock_create: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_classification: ClassificationResult,
 ) -> None:
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_enable_decomposition = True
 
     mock_prompt = MagicMock()

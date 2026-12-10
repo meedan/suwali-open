@@ -11,12 +11,15 @@ class HubMailer < ActionMailer::Base
     mail(to: admin_emails, subject: t("mailer_hub_join_request_subject", hub_name: @hub_name))
   end
 
-  def join_with_invite_code(hub, user)
-    @hub_name = hub.name
-    @user_email = user.email
-    @review_editors_url = "#{ENV.fetch("FRONTEND_URL", "http://localhost:5173")}/dashboard?hubSettings=team"
-    admin_emails = hub.admins.map(&:email).compact
-    mail(to: admin_emails, subject: t("mailer_hub_join_with_invite_code_subject", hub_name: @hub_name))
+  def invitation(invitation)
+    return unless invitation.accepted_at.nil?
+
+    token = invitation.issue_token!
+    @hub_name = invitation.hub.name
+    @inviter_name = invitation.inviter_name
+    @invitation_url = "#{ENV.fetch("FRONTEND_URL", "http://localhost:5173")}/invite?token=#{CGI.escape(token)}"
+    @expires_in_days = HubInvitation::TTL.in_days.to_i
+    mail(to: invitation.email, subject: t("mailer_hub_invitation_subject", hub_name: @hub_name))
   end
 
   def welcome_new_member(hub, user)

@@ -4,7 +4,7 @@ RSpec.describe "Messages API", type: :request do
   let!(:user) { create(:user) }
   let!(:other_user) { create(:user, email: Faker::Internet.email) }
   let(:headers) { auth_headers_for(user) }
-  let!(:hub) { create(:hub, users: [user], invite_code: "MSGMSG") }
+  let!(:hub) { create(:hub, users: [user]) }
   let!(:conversation) { create(:conversation, hub: hub, participant: user) }
   let!(:other_conversation) { create(:conversation, hub: hub, participant: other_user) }
 
@@ -46,7 +46,7 @@ RSpec.describe "Messages API", type: :request do
       }, headers: headers
       expect(response).to have_http_status(:forbidden)
       json = JSON.parse(response.body)
-      expect(json["error"]).to eq("You're not allowed to perform this operation")
+      expect(json["error"]).to eq(I18n.t(:error_permission))
     end
 
     it "returns not found for a conversation hidden from the list" do
@@ -204,7 +204,7 @@ RSpec.describe "Messages API", type: :request do
       expect(response).to have_http_status(:forbidden)
 
       json = JSON.parse(response.body)
-      expect(json["error"]).to eq("You're not allowed to perform this operation")
+      expect(json["error"]).to eq(I18n.t(:error_permission))
     end
 
     it "returns not found when the message conversation is hidden from the list" do

@@ -9,7 +9,6 @@ import { fetchAdminDeletedHubDetail } from '@services/AdminService';
 
 import usePageTitle from '@hooks/usePageTitle';
 
-import { ButtonLink } from '@ui-components/input/Button';
 import Icon from '@ui-components/layout/Icon';
 import { PanelLoading } from '@ui-components/layout/LoadingIndicator';
 
@@ -18,13 +17,14 @@ import CopyToClipboardButton from '@components/CopyToClipboardButton';
 import HubActivityTimeline from './HubActivityTimeline';
 import styles from './HubDetails.module.css';
 import HubMilestoneProgress from './HubMilestoneProgress';
+import PageHeader from './PageHeader';
 import StatusValue from './StatusValue';
 
 const messages = defineMessages({
   backLink: {
-    id: 'global.adminDashboardTitle',
-    defaultMessage: 'Admin dashboard',
-    description: 'Title for the admin dashboard page or link to the dashboard',
+    id: 'global.churnedHubs',
+    defaultMessage: 'Churned hubs',
+    description: 'Reusable name of the platform-admin page listing free hubs that were deleted, used as its title and in links to it',
   },
   copyHubNameSuccess: {
     id: 'admin.hubDetail.copyHubNameSuccess',
@@ -51,35 +51,24 @@ const DeletedHubDetails = () => {
 
   return (
     <main className={styles.adminHubDetailContainer}>
-      <header>
-        <div className={styles.hubInfo}>
-          <ButtonLink
-            aria-label={intl.formatMessage(messages.backLink)}
-            iconLeft={<Icon id="arrow_left" aria-hidden />}
+      <PageHeader
+        title={data?.hub_name}
+        upLink={{ to: '/platform-admin/churned-hubs', label: intl.formatMessage(messages.backLink) }}
+        leading={data && (
+          <CopyToClipboardButton
+            iconLeft={<Icon id="trash" aria-hidden />}
             size="large"
             themeMode
             variant="filled"
-            to="/platform-admin"
+            value={data.hub_name}
+            successMessage={intl.formatMessage(messages.copyHubNameSuccess)}
           />
-          {data && (
-            <CopyToClipboardButton
-              iconLeft={<Icon id="trash" aria-hidden />}
-              size="large"
-              themeMode
-              variant="filled"
-              value={data?.hub_name}
-              successMessage={intl.formatMessage(messages.copyHubNameSuccess)}
-            />
-          )}
-          <hgroup>
-            <h1>{data?.hub_name}</h1>
-          </hgroup>
-        </div>
-      </header>
+        )}
+      />
 
       {data && (
         <>
-          <HubMilestoneProgress hub={{created_at: data.created_at}} events={data.activity} />
+          <HubMilestoneProgress hub={data} />
           <section>
             <FormattedMessage
               id="global.overview"

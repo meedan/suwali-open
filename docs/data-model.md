@@ -16,12 +16,12 @@ classDiagram
 
     class Hub {
         +string name
-        +string invite_code
         +string contribution_code
         +int organization_id
         +json bot_attributes
         +json custom_limits
         +json allowed_features
+        +json tuning
         +json trial_emails_sent
         +enum plan
         +enum contribution_workflow_mode
@@ -45,6 +45,19 @@ classDiagram
 
     Hub --> HubMembership : has
     User --> HubMembership : has
+
+    class HubInvitation {
+        +int hub_id
+        +int invited_by_id
+        +string email
+        +enum role
+        +string token_digest
+        +date expires_at
+        +date accepted_at
+    }
+
+    Hub --> HubInvitation : has
+    User --> HubInvitation : sends
 
     class Source {
         +int hub_id
@@ -293,7 +306,9 @@ classDiagram
 
 **Organization**: An Organization represents a partner entity — such as a civil society organization (CSO), local newsroom, or NGO — that uses the platform to manage one or more community knowledge spaces.
 
-**Hub**: A Hub is a self-contained knowledge environment within the platform, scoped to a specific topic, region, or audience. It's where data sources are connected, community interactions happen, and knowledge is organized. Each Hub belongs to one Organization, but an Organization can have many Hubs. Each Hub references its parent Organization via `organization_id`. A hub can have many users. The `bot_attributes` field stores personalization settings for the bot identity (name, description, tone) that are used when the bot interacts with users.
+**Hub**: A Hub is a self-contained knowledge environment within the platform, scoped to a specific topic, region, or audience. It's where data sources are connected, community interactions happen, and knowledge is organized. Each Hub belongs to one Organization, but an Organization can have many Hubs. Each Hub references its parent Organization via `organization_id`. A hub can have many users. The `bot_attributes` field stores personalization settings for the bot identity (name, description, tone) that are used when the bot interacts with users. The `tuning` field holds the Knowledge Service behaviours hub admins switch on based on system signals.
+
+**Hub Invitation**: An email invitation for someone to join a hub with a given role, sent by a hub admin (`invited_by`). It stores only a digest of the emailed token, expires after 14 days, and can be accepted only by an account with the invited email address, which then joins the hub already approved. A hub has at most one pending invitation per email; inviting that email again renews it.
 
 **Source**: A Source represents an origin or feed of knowledge - not the data itself but where the data comes from. Examples: a Google Drive folder, a website, a WordPress site, a WhatsApp conversation, etc.
 

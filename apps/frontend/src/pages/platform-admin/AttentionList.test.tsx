@@ -28,6 +28,7 @@ const renderWithProviders = (node: React.ReactElement) =>
   );
 
 const baseProps = {
+  id: 'test-list',
   iconId: 'error_filled',
   title: 'Test List',
   description: 'Test description',
@@ -50,6 +51,12 @@ describe('AttentionList', () => {
     renderWithProviders(<AttentionList {...baseProps} users={users} />);
     const link = screen.getByRole('link', { name: 'My Hub' });
     expect(link).toHaveAttribute('href', '/platform-admin/hubs/7');
+  });
+
+  it('links each email to that user’s detail page', () => {
+    const users = [{ id: 3, email: 'a@example.com', hub_name: null, hub_id: null, created_at: '2024-01-01T00:00:00Z', requested_at: null, last_login_at: null, last_active_at: null }];
+    renderWithProviders(<AttentionList {...baseProps} users={users} />);
+    expect(screen.getByRole('link', { name: 'a@example.com' })).toHaveAttribute('href', '/platform-admin/users/3');
   });
 
   it('renders the hub name as plain text when hub_id is null', () => {

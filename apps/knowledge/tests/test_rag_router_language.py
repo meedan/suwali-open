@@ -54,12 +54,12 @@ def _router_mocks(
     mock_language: MagicMock,
     mock_errors: MagicMock,
 ) -> MagicMock:
-    mock_config.return_value.router_enable_internal_kb = False
-    mock_config.return_value.router_enable_yago = False
-    mock_config.return_value.router_unified_classifier_decomposer = False
-    mock_config.return_value.router_use_llm_classifier = True
-    mock_config.return_value.router_enable_decomposition = False
-    mock_config.return_value.topic_extraction_enabled = False
+    mock_config.return_value.hub.router_enable_internal_kb = False
+    mock_config.return_value.hub.router_enable_yago = False
+    mock_config.return_value.hub.router_unified_classifier_decomposer = False
+    mock_config.return_value.hub.router_use_llm_classifier = True
+    mock_config.return_value.hub.router_enable_decomposition = False
+    mock_config.return_value.hub.topic_extraction_enabled = False
 
     mock_errors.validate_chat_message.return_value = None
     mock_errors.get_error_message.return_value = "no answer available"
@@ -76,11 +76,9 @@ class TestPreflightLanguageContext:
 
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_detector_receives_prior_user_turns(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_errors: MagicMock,
@@ -113,11 +111,9 @@ class TestRouteAppliesClassifierLanguage:
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_in_set_misdetection_corrected_in_metadata(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_language: MagicMock,
@@ -158,11 +154,9 @@ class TestRouteAppliesClassifierLanguage:
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_out_of_hub_set_verdict_keeps_provisional(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_language: MagicMock,
@@ -236,11 +230,9 @@ class TestScriptTrustGuard:
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_non_latin_script_survives_with_language_verdict(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_language: MagicMock,
@@ -264,11 +256,9 @@ class TestScriptTrustGuard:
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_latin_script_never_propagates(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_language: MagicMock,
@@ -293,11 +283,9 @@ class TestScriptTrustGuard:
     @patch("app.services.router.rag_router.errors")
     @patch("app.services.router.rag_router.language")
     @patch("app.services.router.rag_router.QueryClassifier")
-    @patch("app.services.router.rag_router.Config")
-    @patch("app.services.router.rag_router.LLMConfig")
+    @patch("app.services.router.rag_router.load_settings")
     async def test_script_dropped_without_language_verdict(
         self,
-        mock_llm_config: MagicMock,
         mock_config: MagicMock,
         mock_classifier_cls: MagicMock,
         mock_language: MagicMock,

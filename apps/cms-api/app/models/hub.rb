@@ -3,6 +3,7 @@ class Hub < ApplicationRecord
   include ScenarioMessageCacheable
 
   has_many :hub_memberships, dependent: :destroy
+  has_many :hub_invitations, dependent: :destroy
   has_many :users, through: :hub_memberships
   has_many :sources, dependent: :destroy
   has_many :notebooks, dependent: :destroy
@@ -24,6 +25,18 @@ class Hub < ApplicationRecord
   CUSTOM_LIMIT_KEYS = %w[sources messages documents sms].freeze
   # Custom-limit keys whose value is a boolean feature toggle rather than a numeric cap.
   BOOLEAN_CUSTOM_LIMIT_KEYS = %w[sms].freeze
+
+  # Knowledge Service behaviour hub admins switch on (see #knowledge_tuning); an unset key is off
+  BOOLEAN_TUNING_KEYS = %w[recency_first election_guardrails].freeze
+  # required_context lists the note types (Conversation::MAX_CONTEXT_NOTES_PER_TYPE) a question that depends on one is
+  # refused without
+  TUNING_KEYS = (BOOLEAN_TUNING_KEYS + %w[required_context recency_window_days max_content_age_days answer_length]).freeze
+  ANSWER_LENGTHS = %w[short long].freeze
+  DEFAULT_ANSWER_LENGTH = "long"
+  # unset, the Knowledge Service searches the last 30 days first
+  RECENCY_WINDOW_DAYS_RANGE = (1..3650)
+  # unset, no content is too old; undated documents are never ignored
+  MAX_CONTENT_AGE_DAYS_RANGE = (1..3650)
 
   # Personalization tones for bot messages (see bot_attributes "tone")
   TONES = %w[journalist advocate executive].freeze
@@ -60,7 +73,6 @@ class Hub < ApplicationRecord
     plan.in?(["enterprise", "standard", "pro", "subsidized"])
   end
 
-  before_validation :set_invite_code, on: :create
   before_validation :set_contribution_code, on: :create
   before_validation :normalize_contribution_code
   before_validation :set_trial_dates, on: :create
@@ -69,7 +81,6 @@ class Hub < ApplicationRecord
   after_commit :send_trial_welcome_email, on: :create
   after_commit :preload_data, on: :create
 
-  validates :invite_code, presence: true, uniqueness: true
   validates :name, presence: true
   validates :name, length: {maximum: 100}
   validate :contribution_code_format
@@ -77,6 +88,7 @@ class Hub < ApplicationRecord
   validate :premium_plans_no_trial
   validate :free_plans_require_trial
   validate :custom_limits_schema
+  validate :tuning_schema
   validate :bot_languages_supported
 
   has_one_attached :profile_picture
@@ -84,6 +96,7 @@ class Hub < ApplicationRecord
   def as_json(options = {})
     data = {id: id, name: name, profile_picture_url: profile_picture_url, allowed_features: allowed_features, bot_attributes: bot_attributes, plan: plan, contribution_workflow_mode: contribution_workflow_mode, contribution_audience: contribution_audience, trial_active: trial_active?, trial_expired: trial_expired?, restricted: restricted?,
             external_data_sources_count: sources.not_deleted.count, documents_count: total_documents, active_external_users_count: active_external_users_count,
+            tuning: tuning,
             max_sources_for_plan: max_sources_for_plan, max_documents_for_plan: max_documents_for_plan, max_messages_for_plan: max_messages_for_plan,
             user_agent: self.class.user_agent_for(id)}
     # Counts a month of messages, so it is served only where it is read — one hub's billing usage —
@@ -97,7 +110,6 @@ class Hub < ApplicationRecord
       data[:trial_emails_enabled] = trial_emails_enabled
     end
     if options[:include_codes]
-      data[:invite_code] = invite_code
       data[:contribution_code] = contribution_code
     end
     if options[:include_hub_membership_for_user_id]
@@ -126,11 +138,6 @@ class Hub < ApplicationRecord
 
   def profile_picture_url
     profile_picture.attached? ? Rails.application.routes.url_helpers.rails_storage_proxy_url(profile_picture, host: ENV.fetch("CMS_API_EXTERNAL_URL", "http://localhost:3000")) : nil
-  end
-
-  def refresh_invite_code!
-    self.invite_code = Hub.generate_invite_code
-    save!
   end
 
   def personalization_for_knowledge_service
@@ -206,6 +213,11 @@ class Hub < ApplicationRecord
     free? && trial_ends_at.present? && Time.current >= trial_ends_at
   end
 
+  # When the trial deletion job removes an expired trial; the same cutoff as eligible_for_deletion
+  def trial_deletion_due_at
+    trial_ends_at + Hub.trial_deletion_grace_period if trial_expired?
+  end
+
   # The "own_" tasks ignore preloaded sources and their documents: the onboarding calls to action read
   # those, so they keep asking for the hub's own content. The others count preloaded content like any
   # other, and gate what the app unlocks.
@@ -220,14 +232,14 @@ class Hub < ApplicationRecord
     }
   end
 
-  def should_prioritize_recent_documents?
-    total_documents > 100 # This logic will probably evolve over time
-  end
-
-  # the knowledge service refuses a location-dependent question until the conversation holds the user's location
-  # sent with every chat like the recency flag, so the gate follows the hub, not the service
-  def location_gate_enabled?
-    allowed_features.to_h["LOCATION_GATE"] == true
+  def knowledge_tuning
+    values = tuning.to_h.with_indifferent_access
+    BOOLEAN_TUNING_KEYS.index_with { |key| values[key] == true }.merge(
+      "required_context" => Array(values[:required_context]),
+      "recency_window_days" => values[:recency_window_days],
+      "max_content_age_days" => values[:max_content_age_days],
+      "answer_length" => values[:answer_length] || DEFAULT_ANSWER_LENGTH
+    )
   end
 
   def admins
@@ -242,28 +254,6 @@ class Hub < ApplicationRecord
   def self.create_with_organization!(name:, **attrs)
     transaction do
       create!(name: name, organization: Organization.create!(name: name), **attrs)
-    end
-  end
-
-  def self.generate_invite_code
-    max_retries = 10
-    retries = 0
-
-    loop do
-      # Generate 6-character Base-36 code (0-9, A-Z)
-      # Range: 0 to 36^6 - 1 (2,176,782,335)
-      code = SecureRandom.random_number(36**6).to_s(36).upcase.rjust(6, "0")
-
-      # Try to reserve the code (DB constraint ensures uniqueness)
-      begin
-        HubReservedInviteCode.create!(code: code)
-        break code
-      rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
-        # Handle both DB constraint violation and validation error
-        retries += 1
-        raise "Failed to generate unique invite code after #{max_retries} attempts" if retries >= max_retries
-        # Loop and try again
-      end
     end
   end
 
@@ -510,10 +500,6 @@ class Hub < ApplicationRecord
     HubPreloadWorker.perform_async(id, I18n.locale.to_s)
   end
 
-  def set_invite_code
-    self.invite_code ||= Hub.generate_invite_code
-  end
-
   def set_contribution_code
     self.contribution_code ||= Hub.generate_contribution_code
   end
@@ -591,6 +577,36 @@ class Hub < ApplicationRecord
         val.is_a?(Integer) && val >= 0
       end
       errors.add(:base, I18n.t(:error_hub_invalid_custom_limit, key: key)) unless valid
+    end
+  end
+
+  def tuning_schema
+    tuning.each do |key, value|
+      if TUNING_KEYS.exclude?(key.to_s)
+        errors.add(:base, I18n.t(:error_hub_unknown_tuning_key, key: key))
+      elsif key.to_s == "required_context"
+        unless value.is_a?(Array) && (value - Conversation::MAX_CONTEXT_NOTES_PER_TYPE.keys).empty?
+          errors.add(:base, I18n.t(:error_hub_invalid_tuning_context, types: Conversation::MAX_CONTEXT_NOTES_PER_TYPE.keys.join(", ")))
+        end
+      elsif key.to_s == "recency_window_days"
+        if !value.nil? && !(value.is_a?(Integer) && RECENCY_WINDOW_DAYS_RANGE.cover?(value))
+          errors.add(:base, I18n.t(:error_hub_invalid_tuning_window, min: RECENCY_WINDOW_DAYS_RANGE.min, max: RECENCY_WINDOW_DAYS_RANGE.max))
+        end
+      elsif key.to_s == "max_content_age_days"
+        if !value.nil? && !(value.is_a?(Integer) && MAX_CONTENT_AGE_DAYS_RANGE.cover?(value))
+          errors.add(:base, I18n.t(:error_hub_invalid_tuning_max_age, min: MAX_CONTENT_AGE_DAYS_RANGE.min, max: MAX_CONTENT_AGE_DAYS_RANGE.max))
+        end
+      elsif key.to_s == "answer_length"
+        unless ANSWER_LENGTHS.include?(value)
+          errors.add(:base, I18n.t(:error_hub_invalid_tuning_answer_length, lengths: ANSWER_LENGTHS.join(", ")))
+        end
+      elsif ![true, false].include?(value)
+        errors.add(:base, I18n.t(:error_hub_invalid_tuning_value, key: key))
+      end
+    end
+    window, max_age = tuning.to_h.with_indifferent_access.values_at(:recency_window_days, :max_content_age_days)
+    if window.is_a?(Integer) && max_age.is_a?(Integer) && max_age < window
+      errors.add(:base, I18n.t(:error_hub_tuning_max_age_below_window))
     end
   end
 

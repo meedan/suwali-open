@@ -30,7 +30,7 @@ const ResponseStyleField = ({ value, onChange, error }: ResponseStyleFieldProps)
           />
         }
       />
-      <div className={styles.toneOptions}>
+      <div className={styles.optionCards}>
         {tones.map((tone) => (
           <RadioCard
             key={tone}

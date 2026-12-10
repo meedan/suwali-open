@@ -4,7 +4,7 @@ from enum import Enum
 
 import tiktoken
 
-from app.core.config import Config
+from app.core.hub_config import load_hub_config
 
 _TOKENIZER = tiktoken.get_encoding("cl100k_base")
 
@@ -69,7 +69,7 @@ class MaxTextSizeValidator(IngestionValidator):
     code = ValidationCode.TEXT_TOO_LARGE
 
     def validate(self, context: IngestionValidationContext) -> ValidationResult:
-        max_tokens = Config().max_text_ingestion_size
+        max_tokens = load_hub_config(context.hub_id).max_text_ingestion_size
         token_count = len(_TOKENIZER.encode(context.text))
         if token_count > max_tokens:
             return ValidationResult(

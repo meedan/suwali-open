@@ -8,7 +8,6 @@ from loguru import logger
 from neo4j_graphrag.retrievers.base import Retriever as BaseNeo4jRetriever
 from neo4j_graphrag.types import RawSearchResult
 
-from app.core.config import Config
 from app.core.constants import (
     RETRIEVED_CHUNKS_SEPARATOR,
     RETRIEVER_RELEVANCE_FALLBACK_MODE,
@@ -17,6 +16,7 @@ from app.core.constants import (
     RETRIEVER_RELEVANCE_MIN_SIMILARITY_SCORE,
     RETRIEVER_RELEVANCE_RELAXED_SIMILARITY_SCORE,
 )
+from app.core.hub_config import HubConfig
 from app.services.neo4j_client import Neo4jClient
 
 
@@ -77,7 +77,7 @@ class RelevanceTelemetry:
     duration_ms: float | None = None
 
     @classmethod
-    def disabled(cls, config: Config, embedder_id: str, candidates: int) -> RelevanceTelemetry:
+    def disabled(cls, config: HubConfig, embedder_id: str, candidates: int) -> RelevanceTelemetry:
         return cls(
             enabled=False,
             shadow_mode=config.retriever_relevance_shadow_mode,
@@ -107,7 +107,7 @@ class ContextRelevanceGate:
     dropped) while leaving the returned list unchanged.
     """
 
-    def __init__(self, config: Config, embedder_id: str) -> None:
+    def __init__(self, config: HubConfig, embedder_id: str) -> None:
         self.config = config
         self.embedder_id = embedder_id
 

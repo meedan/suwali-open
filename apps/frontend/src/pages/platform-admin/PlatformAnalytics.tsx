@@ -26,6 +26,8 @@ import QuestionsByAnsweredChart from '@components/QuestionsByAnsweredChart';
 import adminStyles from './PlatformAdmin.module.css';
 import styles from './PlatformAnalytics.module.css';
 
+const strong = (chunks: ReactNode[]) => <strong>{chunks}</strong>;
+
 const messages = defineMessages({
   syncStatusComplete: {
     id: 'admin.syncStatusComplete',
@@ -117,15 +119,15 @@ const messages = defineMessages({
     defaultMessage: 'Rate limit reached',
     description: 'Message state label for rate_limit_reached in chart legend',
   },
-  avgTimeFaster: {
-    id: 'admin.avgTimeFaster',
-    defaultMessage: 'faster',
-    description: 'Label indicating answer time decreased compared to another period',
+  avgTimeFasterBy: {
+    id: 'admin.avgTimeFasterBy',
+    defaultMessage: '↓{seconds}s ({percent}% faster)',
+    description: 'How much the average answer time decreased compared to another period; {seconds} is a number such as 0.9 and {percent} a whole number such as 33',
   },
-  avgTimeSlower: {
-    id: 'admin.avgTimeSlower',
-    defaultMessage: 'slower',
-    description: 'Label indicating answer time increased compared to another period',
+  avgTimeSlowerBy: {
+    id: 'admin.avgTimeSlowerBy',
+    defaultMessage: '↑{seconds}s ({percent}% slower)',
+    description: 'How much the average answer time increased compared to another period; {seconds} is a number such as 0.9 and {percent} a whole number such as 33',
   },
 });
 
@@ -217,7 +219,7 @@ const PlatformAnalytics = () => {
     const absDiffS = (Math.abs(diffMs) / 1000).toFixed(1);
     const faster = diffMs > 0;
     return {
-      text: `${faster ? '↓' : '↑'}${absDiffS}s (${pct}% ${intl.formatMessage(faster ? messages.avgTimeFaster : messages.avgTimeSlower)})`,
+      text: intl.formatMessage(faster ? messages.avgTimeFasterBy : messages.avgTimeSlowerBy, { seconds: absDiffS, percent: pct }),
       comparisonText: formatMs(comparison),
       faster,
     };
@@ -263,230 +265,295 @@ const PlatformAnalytics = () => {
   };
 
   return (
-    <section id="analytics">
-      <FormattedMessage
-        id="admin.analyticsTitle"
-        defaultMessage="Active hub analytics ({count})"
-        description="Title for the platform analytics section in the admin dashboard, showing the number of currently active hubs the analytics below cover"
-        values={{ count: data?.global_counts?.hubs ?? 0 }}
-        tagName="h2"
-      />
-      <dl className={adminStyles.statsRow}>
-        <div className={clsx(adminStyles.statCard, styles.avgTimeCard)}>
-          <div>
-            <FormattedMessage
-              id="admin.avgTime"
-              defaultMessage="Avg. answer time"
-              description="Label for average answer time stat card"
-              tagName="dt"
-            />
-            <dd>
-              {formatMs(avgTimes?.last_week)}
+    <>
+      <section id="analytics">
+        <FormattedMessage
+          id="admin.analyticsTitle"
+          defaultMessage="Active hubs today ({count})"
+          description="Title of the platform-admin dashboard section with current numbers across the hubs that exist now; {count} is how many there are; also used as its jump link"
+          values={{ count: data?.global_counts?.hubs ?? 0 }}
+          tagName="h2"
+        />
+        <FormattedMessage
+          id="admin.analyticsIntro"
+          defaultMessage="What’s in the hubs running right now."
+          description="Line under the title of the platform-admin section with current numbers across active hubs"
+          tagName="p"
+        />
+        <dl className={adminStyles.statsRow}>
+          <div className={clsx(adminStyles.statCard, styles.avgTimeCard)}>
+            <div>
               <FormattedMessage
-                id="admin.pastWeek"
-                defaultMessage="past week"
-                description="Period label for the past week of average response time"
-                tagName="small"
+                id="admin.avgTime"
+                defaultMessage="Avg. answer time"
+                description="Label for average answer time stat card"
+                tagName="dt"
               />
-              <div className={styles.avgTimeDeltas}>
-                {(() => {
-                  const d = formatDelta(avgTimes?.last_week, avgTimes?.last_month);
-                  return d && (
-                    <span className={d.faster ? styles.deltaFaster : styles.deltaSlower} title={d.comparisonText}>
-                      <strong>{d.text}</strong>{' '}
-                      <FormattedMessage
-                        id="admin.avgTimePeriodLastMonth"
-                        defaultMessage="past month"
-                        description="Period label for last-month average response time"
-                      />
-                    </span>
-                  );
-                })()}
-                {(() => {
-                  const d = formatDelta(avgTimes?.last_week, avgTimes?.all_time);
-                  return d && (
-                    <span className={d.faster ? styles.deltaFaster : styles.deltaSlower} title={d.comparisonText}>
-                      <strong>{d.text}</strong>{' '}
-                      <FormattedMessage
-                        id="admin.avgTimePeriodAllTime"
-                        defaultMessage="all time"
-                        description="Period label for all-time average response time"
-                      />
-                    </span>
-                  );
-                })()}
-              </div>
-            </dd>
-          </div>
-        </div>
-        {([
-          {
-            key: 'users',
-            label: <FormattedMessage id="admin.statUsers" defaultMessage="Users" description="Label for Users count stat" />,
-            value: data?.global_counts?.users,
-          },
-          {
-            key: 'conversations',
-            label: <FormattedMessage id="admin.statConversations" defaultMessage="Conversations" description="Label for Conversations count stat" />,
-            value: data?.global_counts?.conversations,
-          },
-          {
-            key: 'external_users',
-            label: <FormattedMessage id="admin.statExternalUsers" defaultMessage="End-users" description="Label for end users count stat" />,
-            value: data?.global_counts?.external_users,
-          },
-          {
-            key: 'messages',
-            label: <FormattedMessage id="admin.statMessages" defaultMessage="Messages" description="Label for Messages count stat" />,
-            value: data?.global_counts?.messages,
-          },
-          {
-            key: 'sources',
-            label: <FormattedMessage id="admin.statSources" defaultMessage="Sources" description="Label for Sources count stat" />,
-            value: data?.global_counts?.sources,
-          },
-          {
-            key: 'documents',
-            label: <FormattedMessage id="admin.statDocuments" defaultMessage="Documents" description="Label for Documents count stat" />,
-            value: data?.global_counts?.documents,
-          },
-        ]).map(({ key, label, value }) => (
-          <div key={key} className={adminStyles.statCard}>
-            <dt>{label}</dt>
-            <dd>
-              {value != null ? <FormattedNumber value={value} /> : '—'}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <div className={styles.chartsGrid}>
-        <div className={styles.chartPanel}>
-          <FormattedMessage
-            id="admin.documentsChartTitle"
-            defaultMessage="Documents added per week (by sync status)"
-            description="Title for the documents by week stacked bar chart in the admin dashboard"
-            tagName="h3"
-          />
-          <BarChart
-            data={data?.documents_by_sync_status ?? []}
-            height={CHART_HEIGHT}
-            margin={CHART_VISUAL_CONSTANTS.MARGINS}
-            responsive
-            width="100%"
-          >
-            <CartesianGrid vertical={false} stroke="var(--border-color-chart)" />
-            <XAxis
-              dataKey="date"
-              tickFormatter={(value: string) => formatDayShort(value, intl)}
-              tick={{ fill: 'var(--text-color-secondary)', fontSize: 12 }}
-              axisLine={false}
-              tickLine={false}
-            />
-            <YAxis
-              allowDecimals={false}
-              tick={{ fill: 'var(--text-color-secondary)', fontSize: 12 }}
-              axisLine={false}
-              tickLine={false}
-              width={CHART_VISUAL_CONSTANTS.AXIS_WIDTH}
-            />
-            <Tooltip
-              contentStyle={TOOLTIP_STYLES.CONTENT}
-              itemStyle={TOOLTIP_STYLES.ITEM}
-              labelStyle={TOOLTIP_STYLES.LABEL}
-              labelFormatter={(value) => formatDay(value, intl)}
-              formatter={makeCountTooltipFormatter(SYNC_STATUS_COLORS, intl)}
-              wrapperStyle={{ zIndex: 10 }}
-              cursor={false}
-            />
-            <Legend
-              align="left"
-              wrapperStyle={{ paddingLeft: `${CHART_VISUAL_CONSTANTS.AXIS_WIDTH}px` }}
-              content={({ payload }) => (
-                <ChartLegend
-                  className={styles.chartLegend}
-                  items={(payload ?? []).map(entry => ({
-                    key: String(entry.dataKey),
-                    color: entry.color ?? '',
-                    label: entry.value,
-                  }))}
+              <dd>
+                {formatMs(avgTimes?.last_week)}
+                <FormattedMessage
+                  id="admin.pastWeek"
+                  defaultMessage="past week"
+                  description="Period label for the past week of average response time"
+                  tagName="small"
                 />
-              )}
+                <div className={styles.avgTimeDeltas}>
+                  {(() => {
+                    const d = formatDelta(avgTimes?.last_week, avgTimes?.last_month);
+                    return d && (
+                      <span className={d.faster ? styles.deltaFaster : styles.deltaSlower} title={d.comparisonText}>
+                        <strong>{d.text}</strong>{' '}
+                        <FormattedMessage
+                          id="admin.avgTimePeriodLastMonth"
+                          defaultMessage="past month"
+                          description="Period label for last-month average response time"
+                        />
+                      </span>
+                    );
+                  })()}
+                  {(() => {
+                    const d = formatDelta(avgTimes?.last_week, avgTimes?.all_time);
+                    return d && (
+                      <span className={d.faster ? styles.deltaFaster : styles.deltaSlower} title={d.comparisonText}>
+                        <strong>{d.text}</strong>{' '}
+                        <FormattedMessage
+                          id="admin.avgTimePeriodAllTime"
+                          defaultMessage="all time"
+                          description="Period label for all-time average response time"
+                        />
+                      </span>
+                    );
+                  })()}
+                </div>
+              </dd>
+            </div>
+          </div>
+          {([
+            {
+              key: 'external_users',
+              label: <FormattedMessage id="admin.statExternalUsers" defaultMessage="End-users" description="Label for end users count stat" />,
+              value: data?.global_counts?.external_users,
+            },
+            {
+              key: 'users',
+              label: <FormattedMessage id="admin.statUsers" defaultMessage="Users" description="Label for Users count stat" />,
+              value: data?.global_counts?.users,
+            },
+            {
+              key: 'conversations',
+              label: <FormattedMessage id="admin.statConversations" defaultMessage="Conversations" description="Label for Conversations count stat" />,
+              value: data?.global_counts?.conversations,
+              breakdown: data && (
+                <>
+                  <FormattedMessage
+                    id="admin.statConversationsWithEndUsers"
+                    defaultMessage="<strong>{count}</strong> with end-users"
+                    description="How many of the conversations on the platform-admin dashboard are with end-users on a messaging platform"
+                    values={{ count: <FormattedNumber key="count" value={data.global_counts.end_user_conversations} />, strong }}
+                    tagName="li"
+                  />
+                  <FormattedMessage
+                    id="admin.statConversationsInternal"
+                    defaultMessage="<strong>{count}</strong> internal"
+                    description="How many of the conversations on the platform-admin dashboard are hub members testing their chatbot in Suwali"
+                    values={{ count: <FormattedNumber key="count" value={data.global_counts.internal_conversations} />, strong }}
+                    tagName="li"
+                  />
+                </>
+              ),
+            },
+            {
+              key: 'messages',
+              label: <FormattedMessage id="admin.statMessages" defaultMessage="Messages" description="Label for Messages count stat" />,
+              value: data?.global_counts?.messages,
+              breakdown: data && (
+                <>
+                  <FormattedMessage
+                    id="admin.statMessagesFromEndUsers"
+                    defaultMessage="<strong>{count}</strong> from end-users"
+                    description="How many of the messages on the platform-admin dashboard end-users sent"
+                    values={{ count: <FormattedNumber key="count" value={data.global_counts.end_user_messages} />, strong }}
+                    tagName="li"
+                  />
+                  <FormattedMessage
+                    id="admin.statMessagesFromChatbot"
+                    defaultMessage="<strong>{count}</strong> from the chatbot"
+                    description="How many of the messages on the platform-admin dashboard a chatbot sent to end-users: answers, notifications, and status messages"
+                    values={{ count: <FormattedNumber key="count" value={data.global_counts.chatbot_messages} />, strong }}
+                    tagName="li"
+                  />
+                  <FormattedMessage
+                    id="admin.statMessagesInternal"
+                    defaultMessage="<strong>{count}</strong> internal"
+                    description="How many of the messages on the platform-admin dashboard are from hub members testing their chatbot in Suwali"
+                    values={{ count: <FormattedNumber key="count" value={data.global_counts.internal_messages} />, strong }}
+                    tagName="li"
+                  />
+                </>
+              ),
+            },
+            {
+              key: 'sources',
+              label: <FormattedMessage id="admin.statSources" defaultMessage="Sources" description="Label for Sources count stat" />,
+              value: data?.global_counts?.sources,
+            },
+            {
+              key: 'documents',
+              label: <FormattedMessage id="admin.statDocuments" defaultMessage="Documents" description="Label for Documents count stat" />,
+              value: data?.global_counts?.documents,
+            },
+          ] as { key: string; label: ReactNode; value?: number; breakdown?: ReactNode }[]).map(({ key, label, value, breakdown }) => (
+            <div key={key} className={adminStyles.statCard}>
+              <dt>{label}</dt>
+              <dd>
+                {value != null ? <FormattedNumber value={value} /> : '—'}
+                {breakdown && <ul className={adminStyles.breakdown}>{breakdown}</ul>}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+      <section id="trends">
+        <FormattedMessage
+          id="admin.weeklyTrendsTitle"
+          defaultMessage="Weekly activity"
+          description="Title of the platform-admin dashboard section with weekly charts of questions, messages, hubs, and documents, also used as its jump link"
+          tagName="h2"
+        />
+        <FormattedMessage
+          id="admin.weeklyTrendsIntro"
+          defaultMessage="The last 4 weeks, week by week."
+          description="Line under the title of the platform-admin section with weekly charts, saying the period they cover"
+          tagName="p"
+        />
+        <div className={styles.charts}>
+          <div className={styles.chartPanel}>
+            <FormattedMessage
+              id="admin.answeredQuestionsChartTitle"
+              defaultMessage="Questions per week (answered vs unanswered)"
+              description="Title for the answered vs unanswered questions stacked bar chart in the admin dashboard"
+              tagName="h3"
             />
-            <Bar dataKey="complete" stackId="a" fill={SYNC_STATUS_COLORS.complete} background={false} name={intl.formatMessage(messages.syncStatusComplete)} />
-            <Bar dataKey="pending" stackId="a" fill={SYNC_STATUS_COLORS.pending} background={false} name={intl.formatMessage(messages.syncStatusPending)} />
-            <Bar dataKey="error" stackId="a" fill={SYNC_STATUS_COLORS.error} background={false} name={intl.formatMessage(messages.syncStatusError)} />
-          </BarChart>
+            <QuestionsByAnsweredChart data={data?.questions_by_answered ?? []} height={CHART_HEIGHT} />
+          </div>
+          <div className={styles.chartPanel}>
+            <FormattedMessage
+              id="admin.messagesChartTitle"
+              defaultMessage="Messages per week (by state)"
+              description="Title for the messages by week stacked bar chart in the admin dashboard"
+              tagName="h3"
+            />
+            <BarChart
+              data={data?.messages_by_state ?? []}
+              height={CHART_HEIGHT}
+              margin={CHART_VISUAL_CONSTANTS.MARGINS}
+              responsive
+              width="100%"
+            >
+              <CartesianGrid vertical={false} stroke="var(--border-color-chart)" />
+              <XAxis
+                dataKey="date"
+                tickFormatter={(value: string) => formatDayShort(value, intl)}
+                tick={{ fill: 'var(--text-color-secondary)', fontSize: 12 }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <YAxis
+                allowDecimals={false}
+                tick={{ fill: 'var(--text-color-secondary)', fontSize: 12 }}
+                axisLine={false}
+                tickLine={false}
+                width={CHART_VISUAL_CONSTANTS.AXIS_WIDTH}
+              />
+              <Tooltip
+                contentStyle={TOOLTIP_STYLES.CONTENT}
+                itemStyle={TOOLTIP_STYLES.ITEM}
+                labelStyle={TOOLTIP_STYLES.LABEL}
+                labelFormatter={(value) => formatDay(value, intl)}
+                formatter={makeCountTooltipFormatter(MESSAGE_STATE_COLORS, intl)}
+                wrapperStyle={{ zIndex: 10 }}
+                cursor={false}
+              />
+              <Legend
+                align="left"
+                wrapperStyle={{ paddingLeft: `${CHART_VISUAL_CONSTANTS.AXIS_WIDTH}px` }}
+                content={({ payload }) => (
+                  <ChartLegend items={buildMessageLegendItems(payload)} />
+                )}
+              />
+              {MESSAGE_STATES.map((state) => (
+                <Bar key={state} dataKey={state} stackId="a" fill={MESSAGE_STATE_COLORS[state]} background={false} name={messageStateLabels[state]} />
+              ))}
+            </BarChart>
+          </div>
+          <div className={styles.chartPanel}>
+            <FormattedMessage
+              id="admin.hubsByCreationDateChartTitle"
+              defaultMessage="Hubs created per week (active vs deleted)"
+              description="Title for the hubs-created-per-week stacked bar chart in the admin dashboard"
+              tagName="h3"
+            />
+            <HubsByCreationDateChart data={data?.hubs_by_creation_date ?? []} height={CHART_HEIGHT} />
+          </div>
+          <div className={styles.chartPanel}>
+            <FormattedMessage
+              id="admin.documentsChartTitle"
+              defaultMessage="Documents added per week (by sync status)"
+              description="Title for the documents by week stacked bar chart in the admin dashboard"
+              tagName="h3"
+            />
+            <BarChart
+              data={data?.documents_by_sync_status ?? []}
+              height={CHART_HEIGHT}
+              margin={CHART_VISUAL_CONSTANTS.MARGINS}
+              responsive
+              width="100%"
+            >
+              <CartesianGrid vertical={false} stroke="var(--border-color-chart)" />
+              <XAxis
+                dataKey="date"
+                tickFormatter={(value: string) => formatDayShort(value, intl)}
+                tick={{ fill: 'var(--text-color-secondary)', fontSize: 12 }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <YAxis
+                allowDecimals={false}
+                tick={{ fill: 'var(--text-color-secondary)', fontSize: 12 }}
+                axisLine={false}
+                tickLine={false}
+                width={CHART_VISUAL_CONSTANTS.AXIS_WIDTH}
+              />
+              <Tooltip
+                contentStyle={TOOLTIP_STYLES.CONTENT}
+                itemStyle={TOOLTIP_STYLES.ITEM}
+                labelStyle={TOOLTIP_STYLES.LABEL}
+                labelFormatter={(value) => formatDay(value, intl)}
+                formatter={makeCountTooltipFormatter(SYNC_STATUS_COLORS, intl)}
+                wrapperStyle={{ zIndex: 10 }}
+                cursor={false}
+              />
+              <Legend
+                align="left"
+                wrapperStyle={{ paddingLeft: `${CHART_VISUAL_CONSTANTS.AXIS_WIDTH}px` }}
+                content={({ payload }) => (
+                  <ChartLegend
+                    items={(payload ?? []).map(entry => ({
+                      key: String(entry.dataKey),
+                      color: entry.color ?? '',
+                      label: entry.value,
+                    }))}
+                  />
+                )}
+              />
+              <Bar dataKey="complete" stackId="a" fill={SYNC_STATUS_COLORS.complete} background={false} name={intl.formatMessage(messages.syncStatusComplete)} />
+              <Bar dataKey="pending" stackId="a" fill={SYNC_STATUS_COLORS.pending} background={false} name={intl.formatMessage(messages.syncStatusPending)} />
+              <Bar dataKey="error" stackId="a" fill={SYNC_STATUS_COLORS.error} background={false} name={intl.formatMessage(messages.syncStatusError)} />
+            </BarChart>
+          </div>
         </div>
-        <div className={styles.chartPanel}>
-          <FormattedMessage
-            id="admin.messagesChartTitle"
-            defaultMessage="Messages per week (by state)"
-            description="Title for the messages by week stacked bar chart in the admin dashboard"
-            tagName="h3"
-          />
-          <BarChart
-            data={data?.messages_by_state ?? []}
-            height={CHART_HEIGHT}
-            margin={CHART_VISUAL_CONSTANTS.MARGINS}
-            responsive
-            width="100%"
-          >
-            <CartesianGrid vertical={false} stroke="var(--border-color-chart)" />
-            <XAxis
-              dataKey="date"
-              tickFormatter={(value: string) => formatDayShort(value, intl)}
-              tick={{ fill: 'var(--text-color-secondary)', fontSize: 12 }}
-              axisLine={false}
-              tickLine={false}
-            />
-            <YAxis
-              allowDecimals={false}
-              tick={{ fill: 'var(--text-color-secondary)', fontSize: 12 }}
-              axisLine={false}
-              tickLine={false}
-              width={CHART_VISUAL_CONSTANTS.AXIS_WIDTH}
-            />
-            <Tooltip
-              contentStyle={TOOLTIP_STYLES.CONTENT}
-              itemStyle={TOOLTIP_STYLES.ITEM}
-              labelStyle={TOOLTIP_STYLES.LABEL}
-              labelFormatter={(value) => formatDay(value, intl)}
-              formatter={makeCountTooltipFormatter(MESSAGE_STATE_COLORS, intl)}
-              wrapperStyle={{ zIndex: 10 }}
-              cursor={false}
-            />
-            <Legend
-              align="left"
-              wrapperStyle={{ paddingLeft: `${CHART_VISUAL_CONSTANTS.AXIS_WIDTH}px` }}
-              content={({ payload }) => (
-                <ChartLegend className={styles.chartLegend} items={buildMessageLegendItems(payload)} />
-              )}
-            />
-            {MESSAGE_STATES.map((state) => (
-              <Bar key={state} dataKey={state} stackId="a" fill={MESSAGE_STATE_COLORS[state]} background={false} name={messageStateLabels[state]} />
-            ))}
-          </BarChart>
-        </div>
-        <div className={styles.chartPanel}>
-          <FormattedMessage
-            id="admin.answeredQuestionsChartTitle"
-            defaultMessage="Questions per week (answered vs unanswered)"
-            description="Title for the answered vs unanswered questions stacked bar chart in the admin dashboard"
-            tagName="h3"
-          />
-          <QuestionsByAnsweredChart data={data?.questions_by_answered ?? []} height={CHART_HEIGHT} />
-        </div>
-        <div className={styles.chartPanel}>
-          <FormattedMessage
-            id="admin.hubsByCreationDateChartTitle"
-            defaultMessage="Hubs created per week (active vs deleted)"
-            description="Title for the hubs-created-per-week stacked bar chart in the admin dashboard"
-            tagName="h3"
-          />
-          <HubsByCreationDateChart data={data?.hubs_by_creation_date ?? []} height={CHART_HEIGHT} />
-        </div>
-      </div>
-    </section>
+      </section>
+    </>
   );
 };
 

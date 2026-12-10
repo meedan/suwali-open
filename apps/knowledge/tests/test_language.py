@@ -1,7 +1,7 @@
 from unittest.mock import AsyncMock, patch
 
-from app.core.config import Config
 from app.core.constants import HINDI_SCRIPT_RULES
+from app.core.hub_config import HubConfig
 from app.models.chat import ChatRequest, Message, PersonalizationSettings, Role
 from app.services.language import (
     LANGUAGE_CONTEXT_MESSAGE_CHARS,
@@ -380,9 +380,9 @@ class TestReplyScriptInstruction:
 
 class TestSupportedLanguagesConfig:
     def test_invalid_language_code_logs_warning(self) -> None:
-        with patch("app.core.config.logger") as mock_logger:
+        with patch("app.core.hub_config.logger") as mock_logger:
             with patch.dict("os.environ", {"SUPPORTED_LANGUAGES": '["en", "xx"]'}):
-                config = Config()
+                config = HubConfig()
                 assert "en" in config.supported_languages
                 assert "xx" in config.supported_languages
                 mock_logger.warning.assert_called_once()

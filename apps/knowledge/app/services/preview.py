@@ -6,8 +6,7 @@ from neo4j_graphrag.retrievers.base import Retriever as BaseNeo4jRetriever
 from neo4j_graphrag.types import RawSearchResult, RetrieverResult, RetrieverResultItem
 
 from app.core import errors
-from app.core.config import Config
-from app.core.llm_config import LLMConfig
+from app.core.settings import load_settings
 from app.models.chat import ChatRequest, ErrorType, PersonalizationSettings, ScenarioType
 from app.services import directive_gate, language, personalization
 from app.services.personalization import (
@@ -56,8 +55,8 @@ class PreviewRetriever(Retriever):
     def __init__(self, chat: ChatRequest, scenario: ScenarioType, default_language: str | None = None):
         self.chat = chat
         self.pipeline = None
-        self.config = Config()
-        self.llm_config = LLMConfig()
+        # previews have no hub
+        self.settings = load_settings(None)
         self.retriever = MockRetriever(scenario, default_language, chat.personalization)
 
         # Use the hub's default language if set, otherwise detect from the message.
@@ -134,7 +133,7 @@ def generate_preview_response(scenario: ScenarioType, personalization_settings: 
         # the description never feeds it, so a "respond in X only" line in it gets corrected after the fact.
         async def _gate(text: str) -> str:
             gated = await language.enforce_language_standalone(
-                text, retriever.lang, what="Preview reply", llm_config=retriever.llm_config
+                text, retriever.lang, what="Preview reply", llm_config=retriever.settings.llm
             )
             # a rewrite that was nothing but envelope tags strips to empty, so the original answer stands.
             gated = strip_document_tags(gated) or text
@@ -144,7 +143,7 @@ def generate_preview_response(scenario: ScenarioType, personalization_settings: 
                 gated,
                 directive_gate.profile_texts(filtered_personalization),
                 what="Preview reply",
-                llm_config=retriever.llm_config,
+                llm_config=retriever.settings.llm,
                 marked=directive_gate.marked_values(scenario_resources),
             )
 

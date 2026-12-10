@@ -660,23 +660,23 @@ RSpec.describe Document, type: :model do
   end
 
   describe ".public_source" do
-    it "includes active documents from public-facing sources" do
-      document = create(:document, source: create(:source, source_type: :rss_feed))
+    it "includes active documents with a public_url" do
+      document = create(:document, :with_public_url, source: create(:source, source_type: :rss_feed))
       expect(Document.public_source).to include(document)
     end
 
-    it "includes active documents from WordPress sources" do
-      document = create(:document, source: create(:source, :wordpress_api))
+    it "includes uploaded files with a public_url" do
+      document = create(:document, :with_public_url, source: create(:source, source_type: :uploaded_files))
       expect(Document.public_source).to include(document)
     end
 
-    it "excludes documents from non-public sources" do
-      document = create(:document, source: create(:source, source_type: :uploaded_files))
+    it "excludes documents without a public_url, whatever their source type" do
+      document = create(:document, source: create(:source, source_type: :website), public_url: nil)
       expect(Document.public_source).not_to include(document)
     end
 
-    it "excludes inactive documents from public sources" do
-      document = create(:document, source: create(:source, source_type: :rss_feed), active: false)
+    it "excludes inactive documents with a public_url" do
+      document = create(:document, :with_public_url, active: false)
       expect(Document.public_source).not_to include(document)
     end
   end
@@ -716,16 +716,16 @@ RSpec.describe Document, type: :model do
   end
 
   describe "#public_source?" do
-    it "is true for an active document from a public source" do
-      expect(create(:document, source: create(:source, source_type: :rss_feed)).public_source?).to be(true)
+    it "is true for an active document with a public_url" do
+      expect(build(:document, :with_public_url, source: build(:source, source_type: :uploaded_files)).public_source?).to be(true)
     end
 
-    it "is false for a document from a non-public source" do
-      expect(create(:document, source: create(:source, source_type: :uploaded_files)).public_source?).to be(false)
+    it "is false for a document without a public_url, whatever its source type" do
+      expect(build(:document, source: build(:source, source_type: :rss_feed), public_url: nil).public_source?).to be(false)
     end
 
-    it "is false for an inactive document" do
-      expect(create(:document, source: create(:source, source_type: :rss_feed), active: false).public_source?).to be(false)
+    it "is false for an inactive document with a public_url" do
+      expect(build(:document, :with_public_url, active: false).public_source?).to be(false)
     end
   end
 

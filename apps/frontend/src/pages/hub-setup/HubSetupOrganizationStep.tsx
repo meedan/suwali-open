@@ -60,8 +60,6 @@ const HubSetupOrganizationStep = () => {
   const userEmail = session.user?.email;
   const domain = userEmail?.split('@')[1] || '';
   const isCorporate = !session.user?.is_public_email_domain;
-  const orgInitialFallback = domain.charAt(0).toUpperCase();
-
   const trialLength = about?.hub_trial_length_days;
   const trialEndDate = new Date();
   if (trialLength) trialEndDate.setDate(trialEndDate.getDate() + trialLength);
@@ -118,8 +116,7 @@ const HubSetupOrganizationStep = () => {
           variant="compact"
           type="organization"
           pictureUrl={undefined}
-          name={orgName}
-          fallbackText={orgName.trim() ? orgName.trim().charAt(0).toUpperCase() : orgInitialFallback}
+          name={orgName.trim() || undefined}
           previewUrl={orgPreviewUrl}
           fileInputRef={orgFileInputRef}
           handleFileChange={handleOrgFileChange}

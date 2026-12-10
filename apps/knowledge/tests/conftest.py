@@ -5,13 +5,21 @@ import re
 from collections.abc import Generator
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 from dotenv import load_dotenv
 from loguru import logger
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 from pytest import Config
 
+from app.core.config import Config as AppConfig
+from app.core.config import S3YamlSettings
+from app.core.hub_config import HubConfig
+from app.core.llm_config import LLMConfig
+from app.core.settings import Settings
+from app.services.config_service import HubSettings
 from tests.integration_fixtures import (  # noqa: F401
     neo4j_driver,
     prepare_badminton_pt_data,
@@ -36,6 +44,60 @@ from tests.integration_fixtures import (  # noqa: F401
 def mock_publish_metric() -> Generator[MagicMock, None, None]:
     with patch("app.core.logging.publish_metric") as mock:
         yield mock
+
+
+def _from_kwargs_only[T: S3YamlSettings](settings_cls: type[T]) -> type[T]:
+    """Subclass of ``settings_cls`` that ignores env vars and .env, so kwargs are the only source."""
+
+    class FromKwargs(settings_cls):  # type: ignore[valid-type,misc]
+        @classmethod
+        def settings_customise_sources(
+            cls,
+            settings_cls: type[BaseSettings],
+            init_settings: PydanticBaseSettingsSource,
+            env_settings: PydanticBaseSettingsSource,
+            dotenv_settings: PydanticBaseSettingsSource,
+            file_secret_settings: PydanticBaseSettingsSource,
+        ) -> tuple[PydanticBaseSettingsSource, ...]:
+            return (init_settings,)
+
+    return FromKwargs
+
+
+_LLMConfigFromKwargs = _from_kwargs_only(LLMConfig)
+_HubConfigFromKwargs = _from_kwargs_only(HubConfig)
+
+
+def make_llm_config(**values: Any) -> LLMConfig:
+    """LLMConfig with exactly these values over the defaults, whatever the environment or .env says.
+
+    LLMConfig(**values) won't do: its kwargs (the YAML) outrank env vars, but env vars and a local .env still fill
+    every field the kwargs leave unset.
+    """
+    return _LLMConfigFromKwargs(**values)
+
+
+def make_hub_config(**values: Any) -> HubConfig:
+    """HubConfig with exactly these values over the defaults; see make_llm_config."""
+    return _HubConfigFromKwargs(**values)
+
+
+def make_settings(app: AppConfig | None = None, hub: HubConfig | None = None, llm: LLMConfig | None = None) -> Settings:
+    """Settings from these parts; missing ones are the environment's Config and default HubConfig / LLMConfig."""
+    return Settings(app=app or AppConfig(), hub=hub or make_hub_config(), llm=llm or make_llm_config())
+
+
+@pytest.fixture(autouse=True)
+def config_from_env_only() -> Generator[None, None, None]:
+    """Per-hub settings come from env only: no S3, even if .env sets CONFIG_S3_BUCKET.
+
+    Tests of the config service itself import hub_settings by name, so they still get the real one.
+    """
+    with patch(
+        "app.services.config_service.hub_settings",
+        side_effect=lambda hub_id: HubSettings(hub=HubConfig(), llm=LLMConfig()),
+    ):
+        yield
 
 
 @pytest.fixture(autouse=True)

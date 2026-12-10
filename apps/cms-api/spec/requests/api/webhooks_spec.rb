@@ -107,6 +107,21 @@ RSpec.describe "Webhooks API", type: :request do
 
       expect(response).to have_http_status(:ok)
     end
+
+    it "keeps the sender and chat out of the logged parameters" do
+      allow(webhook_service_double).to receive(:valid?).and_return(true)
+      allow(webhook_service_double).to receive(:process)
+      logged_params = nil
+      capture_params = ->(event) { logged_params = event.payload[:params] }
+
+      ActiveSupport::Notifications.subscribed(capture_params, "process_action.action_controller") do
+        post "/api/webhooks/telegram/#{messaging_integration_id}",
+          params: valid_telegram_params,
+          as: :json
+      end
+
+      expect(logged_params["message"]).to include("from" => "[FILTERED]", "chat" => "[FILTERED]", "text" => "/start")
+    end
   end
 
   context "whatsapp" do
@@ -183,13 +198,14 @@ RSpec.describe "Webhooks API", type: :request do
       expect(response).to have_http_status(:bad_request)
     end
 
-    it "handles exceptions and logs them" do
+    it "logs the error without the request body when processing raises" do
       allow(webhook_service_double).to receive(:valid?).and_raise(StandardError, "Test error")
-      expect(LogService).to receive(:log).with(:error, "WhatsappWebhook", anything)
+      allow(LogService).to receive(:log)
 
       post "/api/webhooks/whatsapp", params: valid_whatsapp_params, as: :json
 
       expect(response).to have_http_status(:ok)
+      expect(LogService).to have_received(:log).with(:error, "WhatsappWebhook", "Unhandled webhook request (error: Test error)")
     end
 
     it "extracts current_external_user_id correctly from valid payload" do
@@ -271,6 +287,20 @@ RSpec.describe "Webhooks API", type: :request do
         params: {From: "+15557778888", To: "+15550001111", Body: "hello"}
 
       expect(response).to have_http_status(:ok)
+    end
+
+    it "keeps the sender and recipient numbers out of the logged parameters" do
+      allow(webhook_service_double).to receive(:valid?).and_return(true)
+      allow(webhook_service_double).to receive(:process)
+      logged_params = nil
+      capture_params = ->(event) { logged_params = event.payload[:params] }
+
+      ActiveSupport::Notifications.subscribed(capture_params, "process_action.action_controller") do
+        post "/api/webhooks/sms/#{messaging_integration_id}",
+          params: {From: "+15557778888", To: "+15550001111", Body: "hello"}
+      end
+
+      expect(logged_params).to include("From" => "[FILTERED]", "To" => "[FILTERED]", "Body" => "hello")
     end
 
     it "strips the rcs: prefix from the audit user so it stays numeric-castable" do

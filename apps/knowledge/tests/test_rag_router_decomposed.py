@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.models.chat import ChatRequest, ErrorType, ExternalResource, Metadata, PersonalizationSettings
+from app.models.chat import ChatRequest, ErrorType, ExternalResource, HubTuning, Metadata, PersonalizationSettings
 from app.models.temporal import TemporalContext, TemporalType
 from app.services.router.models import (
     ClassificationResult,
@@ -97,11 +97,9 @@ def _to_thread_side_effect(func: object, *args: object) -> object:
 @patch("app.services.router.rag_router.resources_for_scenario", return_value=None)
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.errors")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.services.router.rag_router.load_settings")
 @pytest.mark.asyncio
 async def test_decomposed_all_subqueries_fail_returns_localized_no_answer(
-    mock_llm_config: MagicMock,
     mock_config: MagicMock,
     mock_errors: MagicMock,
     mock_language: MagicMock,
@@ -116,7 +114,7 @@ async def test_decomposed_all_subqueries_fail_returns_localized_no_answer(
 ) -> None:
     from app.services.router.rag_router import RAGRouter
 
-    mock_config.return_value = _mock_config()
+    mock_config.return_value.hub = _mock_config()
     mock_language.detect = AsyncMock(return_value=("pt", 0.99))
     mock_language.detect_message = AsyncMock(return_value=("pt", 0.99))
     mock_language.detect_from_history = AsyncMock(return_value=(None, 0.0))
@@ -140,6 +138,10 @@ async def test_decomposed_all_subqueries_fail_returns_localized_no_answer(
     response = await router.route(pt_chat_request)
 
     assert response.error_type == ErrorType.NO_ANSWER_AVAILABLE
+    # sub-queries are not filtered by the whole question's topics
+    assert mock_executor.execute.call_args.kwargs["context"].question_topics is None
+    assert response.metadata is not None
+    assert response.metadata.question_topics_outcome == "decomposed"
     assert response.answer == "Desculpe, não encontrei uma resposta."
     assert response.metadata is not None
     assert response.metadata.language == "pt"
@@ -165,11 +167,9 @@ async def test_decomposed_all_subqueries_fail_returns_localized_no_answer(
 @patch("app.services.router.rag_router.resources_for_scenario")
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.errors")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.services.router.rag_router.load_settings")
 @pytest.mark.asyncio
 async def test_decomposed_all_subqueries_fail_includes_unanswerable_resources(
-    mock_llm_config: MagicMock,
     mock_config: MagicMock,
     mock_errors: MagicMock,
     mock_language: MagicMock,
@@ -193,7 +193,7 @@ async def test_decomposed_all_subqueries_fail_includes_unanswerable_resources(
         external_resources=[resource],
     )
 
-    mock_config.return_value = _mock_config()
+    mock_config.return_value.hub = _mock_config()
     mock_language.detect = AsyncMock(return_value=("pt", 0.99))
     mock_language.detect_message = AsyncMock(return_value=("pt", 0.99))
     mock_language.detect_from_history = AsyncMock(return_value=(None, 0.0))
@@ -258,11 +258,9 @@ async def _topics_by_query(
 @patch("app.services.router.rag_router.resources_for_scenario", return_value=None)
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.errors")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.services.router.rag_router.load_settings")
 @pytest.mark.asyncio
 async def test_decomposed_response_uses_merged_subquery_topics(
-    mock_llm_config: MagicMock,
     mock_config: MagicMock,
     mock_errors: MagicMock,
     mock_language: MagicMock,
@@ -276,7 +274,7 @@ async def test_decomposed_response_uses_merged_subquery_topics(
 ) -> None:
     from app.services.router.rag_router import RAGRouter
 
-    mock_config.return_value = _mock_config()
+    mock_config.return_value.hub = _mock_config()
     mock_language.detect = AsyncMock(return_value=("pt", 0.99))
     mock_language.detect_message = AsyncMock(return_value=("pt", 0.99))
     mock_language.detect_from_history = AsyncMock(return_value=(None, 0.0))
@@ -315,11 +313,9 @@ async def test_decomposed_response_uses_merged_subquery_topics(
 @patch("app.services.router.rag_router.resources_for_scenario", return_value=None)
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.errors")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.services.router.rag_router.load_settings")
 @pytest.mark.asyncio
-async def test_decomposed_empty_subquery_topics_fall_back_to_whole_question(
-    mock_llm_config: MagicMock,
+async def test_decomposed_response_synthesizes_with_the_hub_answer_length(
     mock_config: MagicMock,
     mock_errors: MagicMock,
     mock_language: MagicMock,
@@ -333,7 +329,56 @@ async def test_decomposed_empty_subquery_topics_fall_back_to_whole_question(
 ) -> None:
     from app.services.router.rag_router import RAGRouter
 
-    mock_config.return_value = _mock_config()
+    mock_config.return_value.hub = _mock_config()
+    mock_language.detect = AsyncMock(return_value=("pt", 0.99))
+    mock_language.detect_message = AsyncMock(return_value=("pt", 0.99))
+    mock_language.detect_from_history = AsyncMock(return_value=(None, 0.0))
+    mock_language.detect_text = AsyncMock(return_value=("pt", 0.99))
+    mock_errors.validate_chat_message.return_value = None
+    mock_to_thread.side_effect = _to_thread_side_effect
+
+    mock_unified = MagicMock()
+    mock_unified.analyze = AsyncMock(return_value=(decomposed_classification, decomposed_plan))
+    mock_executor_cls.return_value.execute = AsyncMock(return_value=_answered_subquery_execution(decomposed_plan))
+    mock_synth_cls.return_value.synthesize_from_subqueries = AsyncMock(
+        return_value=("Combined answer.", {"synthesis_status": "multi_subquery", "subquery_answered_count": 2})
+    )
+
+    router = RAGRouter(hub_id=2)
+    router.unified_classifier_decomposer = mock_unified
+    router.internal_handler = MagicMock()
+    router.internal_handler.is_enabled.return_value = True
+    pt_chat_request.hub_tuning = HubTuning(answer_length="short")
+
+    with patch.object(router, "_extract_topics", new=AsyncMock(side_effect=_topics_by_query)):
+        await router.route(pt_chat_request)
+
+    assert mock_synth_cls.return_value.synthesize_from_subqueries.await_args.kwargs["answer_length"] == "short"
+
+
+@patch("app.services.router.rag_router.ResponseSynthesizer")
+@patch("app.services.router.rag_router.SubQueryExecutor")
+@patch("app.services.router.rag_router.asyncio.to_thread")
+@patch("app.services.router.rag_router.resources_for_scenario", return_value=None)
+@patch("app.services.router.rag_router.language")
+@patch("app.services.router.rag_router.errors")
+@patch("app.services.router.rag_router.load_settings")
+@pytest.mark.asyncio
+async def test_decomposed_empty_subquery_topics_fall_back_to_whole_question(
+    mock_config: MagicMock,
+    mock_errors: MagicMock,
+    mock_language: MagicMock,
+    mock_resources: MagicMock,
+    mock_to_thread: MagicMock,
+    mock_executor_cls: MagicMock,
+    mock_synth_cls: MagicMock,
+    pt_chat_request: ChatRequest,
+    decomposed_classification: ClassificationResult,
+    decomposed_plan: DecompositionResult,
+) -> None:
+    from app.services.router.rag_router import RAGRouter
+
+    mock_config.return_value.hub = _mock_config()
     mock_language.detect = AsyncMock(return_value=("pt", 0.99))
     mock_language.detect_message = AsyncMock(return_value=("pt", 0.99))
     mock_language.detect_from_history = AsyncMock(return_value=(None, 0.0))
@@ -372,11 +417,9 @@ async def test_decomposed_empty_subquery_topics_fall_back_to_whole_question(
 @patch("app.services.router.rag_router.resources_for_scenario", return_value=None)
 @patch("app.services.router.rag_router.language")
 @patch("app.services.router.rag_router.errors")
-@patch("app.services.router.rag_router.Config")
-@patch("app.services.router.rag_router.LLMConfig")
+@patch("app.services.router.rag_router.load_settings")
 @pytest.mark.asyncio
 async def test_decomposed_no_answer_still_attaches_subquery_topics(
-    mock_llm_config: MagicMock,
     mock_config: MagicMock,
     mock_errors: MagicMock,
     mock_language: MagicMock,
@@ -391,7 +434,7 @@ async def test_decomposed_no_answer_still_attaches_subquery_topics(
 ) -> None:
     from app.services.router.rag_router import RAGRouter
 
-    mock_config.return_value = _mock_config()
+    mock_config.return_value.hub = _mock_config()
     mock_language.detect = AsyncMock(return_value=("pt", 0.99))
     mock_language.detect_message = AsyncMock(return_value=("pt", 0.99))
     mock_language.detect_from_history = AsyncMock(return_value=(None, 0.0))

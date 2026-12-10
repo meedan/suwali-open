@@ -76,7 +76,7 @@ BENCHMARK_QUERIES: list[dict[str, Any]] = [
     },
 ]
 
-# recency-first A/B queries: each is sent twice — once with recency_first_enabled=true, once false.
+# recency-first A/B queries: each is sent twice — once with hub_tuning.recency_first true, once false.
 _RECENCY_AB_QUERIES: list[dict[str, Any]] = [
     {
         "label": "recency_recent_content",
@@ -193,7 +193,7 @@ def test_benchmark_chat_pipeline(prepare_test_data: None, prepare_roman_empire_d
             suffix = "recency_on" if enabled else "recency_off"
             label = f"{query['label']}_{suffix}"
             description = f"{query['description']} [recency_first={enabled}]"
-            payload = {**base, "recency_first_enabled": enabled}
+            payload = {**base, "hub_tuning": {"recency_first": enabled}}
             result = _run_query(label, description, payload)
             results.append(result)
 

@@ -350,6 +350,35 @@ RSpec.describe SourceIngestors::Website do
 
         expect(documents.size).to eq(2)
       end
+
+      it "treats a URL that differs only by scheme, www. or trailing slash as already ingested" do
+        allow(existing_docs_scope).to receive(:exists?) { |external_id:| external_id.include?("http://www.example.com/posts/2/") }
+        allow(deleted_docs_scope).to receive(:exists?).and_return(false)
+
+        ingestor = described_class.new(config)
+        documents, _ = ingestor.call(
+          existing_documents_scope: existing_docs_scope,
+          deleted_documents_scope: deleted_docs_scope
+        )
+
+        expect(documents.map { |doc| doc[:external_id] }).to eq(["https://example.com/posts/1"])
+      end
+
+      it "treats a URL with a query string that differs only by the path's trailing slash as already ingested" do
+        stub_request(:get, "https://example.com/posts?page=1").to_return(status: 200, body: <<-HTML)
+          <html><body><a class="post-link" href="/posts/1">Post 1</a><a class="post-link" href="/posts/2/?lang=en">Post 2</a></body></html>
+        HTML
+        allow(existing_docs_scope).to receive(:exists?) { |external_id:| external_id.include?("https://example.com/posts/2?lang=en") }
+        allow(deleted_docs_scope).to receive(:exists?).and_return(false)
+
+        ingestor = described_class.new(config)
+        documents, _ = ingestor.call(
+          existing_documents_scope: existing_docs_scope,
+          deleted_documents_scope: deleted_docs_scope
+        )
+
+        expect(documents.map { |doc| doc[:external_id] }).to eq(["https://example.com/posts/1"])
+      end
     end
   end
 
@@ -358,8 +387,7 @@ RSpec.describe SourceIngestors::Website do
       .to_return(status: 200, body: listing_html)
 
     existing_scope = double("existing_scope")
-    allow(existing_scope).to receive(:exists?).and_return(false)
-    allow(existing_scope).to receive(:exists?).with(external_id: "https://example.com/posts/1").and_return(true)
+    allow(existing_scope).to receive(:exists?) { |external_id:| external_id.include?("https://example.com/posts/1") }
     deleted_scope = double("deleted_scope")
     allow(deleted_scope).to receive(:exists?).and_return(false)
 
@@ -404,8 +432,7 @@ RSpec.describe SourceIngestors::Website do
       .to_return(status: 200, body: post_html)
 
     existing_scope = double("existing_scope")
-    allow(existing_scope).to receive(:exists?).and_return(false)
-    allow(existing_scope).to receive(:exists?).with(external_id: "https://example.com/posts/3").and_return(true)
+    allow(existing_scope).to receive(:exists?) { |external_id:| external_id.include?("https://example.com/posts/3") }
     deleted_scope = double("deleted_scope")
     allow(deleted_scope).to receive(:exists?).and_return(false)
 

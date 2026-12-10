@@ -62,11 +62,6 @@
         }
       }
     }
-
-    .headerIcon {
-      color: var(--text-color-secondary);
-      flex: 0 0 30px;
-    }
   }
 
   .content {

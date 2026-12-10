@@ -2,7 +2,9 @@ import re
 from enum import Enum, StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.core.constants import AnswerLength
 
 ScenarioType = Literal[
     "role_description",
@@ -61,11 +63,13 @@ class PersonalizationSettings(BaseModel):
 
 class ContextNote(BaseModel):
     id: str  # opaque, assigned by the CMS
+    type: str = "location"  # see app/core/context_notes.py; a note without a type is a location
     text: str
 
 
 class AddContextNote(BaseModel):
     op: Literal["add"] = "add"
+    type: str = "location"
     text: str
 
 
@@ -77,6 +81,32 @@ class RemoveContextNote(BaseModel):
 ContextUpdate = Annotated[AddContextNote | RemoveContextNote, Field(discriminator="op")]
 
 
+DEFAULT_RECENCY_WINDOW_DAYS = 30
+
+
+class HubTuning(BaseModel):
+    """Behaviours a hub's admins switch on in the CMS; a key the CMS leaves out is off."""
+
+    recency_first: bool = False
+    # days back the recency-first pass searches before falling back to all documents
+    recency_window_days: int = Field(default=DEFAULT_RECENCY_WINDOW_DAYS, ge=1)
+    # hard cut-off: chunks published longer ago are never retrieved; undated chunks are always kept
+    max_content_age_days: int | None = Field(default=None, ge=1)
+    # note types a question that depends on them is refused without (see app/core/context_notes.py);
+    # without "location", a location-dependent question is searched as written and the notes still inform the rewrite
+    required_context: list[str] = Field(default_factory=list)
+    # refuse vote recommendations and election outcomes and keep the answer path neutral on them;
+    # off, such questions take the grounded path and the election rules stay out of every prompt
+    election_guardrails: bool = False
+    answer_length: AnswerLength = "long"
+
+    @field_validator("recency_window_days", mode="before")
+    @classmethod
+    def _default_recency_window(cls, value: int | None) -> int:
+        # the CMS sends every key, with null when an admin has not chosen a window
+        return DEFAULT_RECENCY_WINDOW_DAYS if value is None else value
+
+
 class ChatRequest(BaseModel):
     hub_id: int
     message_id: int
@@ -84,10 +114,7 @@ class ChatRequest(BaseModel):
     history: list[Message] | None = None
     personalization: PersonalizationSettings | None = None
     callback_url: str | None = None
-    recency_first_enabled: bool | None = None
-    # hub feature flag: refuse a location-dependent question until the conversation holds a location note.
-    # off or absent, such a question is searched as written; the notes still inform the rewrite either way
-    location_gate_enabled: bool | None = None
+    hub_tuning: HubTuning = Field(default_factory=HubTuning)
     existing_topics: list[str] = []  # hub's canonical topics, offered to the extractor for reuse
     # permanent conversation-context
     # empty or non-empty list triggers the context-extraction feature, None doesn't
@@ -100,6 +127,9 @@ class Neo4jStageTiming(BaseModel):
     total_ms: float  # sum of queries: DB load
     wall_ms: float  # time at least one query was running; parallel queries count once
     stage_ms: float | None = None  # the stage's own wall-clock; None for untimed queries
+
+
+QuestionTopicsOutcome = Literal["answered", "rejected", "empty", "no_topics", "timeout", "error", "decomposed"]
 
 
 class Metadata(BaseModel):
@@ -134,6 +164,10 @@ class Metadata(BaseModel):
     recency_first_used: bool | None = None  # recency-first pass attempted (recent docs searched first)
     recency_first_window_days: int | None = None  # window size used by the recency-first pass
     recency_first_fallback_used: bool | None = None  # recent window empty, fell back to full corpus
+    question_topics_searched: list[str] | None = None  # question topics a filtered search ran with
+    question_topics_answered: bool | None = None  # that search gave the answer
+    # what came of the filtered search; the last four never ran or failed, None means it doesn't apply
+    question_topics_outcome: QuestionTopicsOutcome | None = None
     # answer re-generated over the same passages after the judge found entities none of them support,
     # or a user claim the passages contradict that the answer confirmed or left uncorrected
     regeneration_used: bool | None = None
@@ -181,6 +215,9 @@ class DurationKey:
     INTERNAL_KB = "internal_kb"
     REPHRASING = "rephrasing"
     HYDE = "hyde"
+    QUESTION_TOPICS = "question_topics"  # contains the two below
+    QUESTION_TOPICS_WAIT = "question_topics_wait"
+    QUESTION_TOPICS_JUDGING = "question_topics_judging"
     INITIAL_SEARCH = "initial_search"
     REGENERATION = "regeneration"
     ANSWER_JUDGING = "answer_judging"

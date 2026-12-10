@@ -78,6 +78,9 @@ Always the first key recorded, before any routing logic.
 
 | Sub-key | Neo4j? | What it measures |
 |---|---|---|
+| `QUESTION_TOPICS` | Yes | Time for `_run_question_topics_search()`, the first search, limited to documents sharing a topic with the question: the wait for topics, the search with its answer LLM call, and the judge. When `question_topics_outcome` is `answered`, the standard search is skipped, so there is no `INITIAL_SEARCH` or `ANSWER_JUDGING`, and `SEARCH_TOTAL` is this search. Otherwise this is the time the filter added. |
+| `QUESTION_TOPICS_WAIT` | No | Part of `QUESTION_TOPICS`: waiting for topic extraction, at most `QUESTION_TOPICS_WAIT_SECONDS`. |
+| `QUESTION_TOPICS_JUDGING` | No | Part of `QUESTION_TOPICS`: judging the filtered answer. Missing when the search found nothing. |
 | `INITIAL_SEARCH` | Yes | Wraps `_perform_search()` → `_run_graph_rag_search()` → `graph_rag.search()` → `HybridCypherRetriever.search()` (vector + fulltext + Cypher). The outermost timer around the initial Neo4j round-trip; includes query escaping, embedding, and result parsing in addition to the network call. |
 | `SEARCH_TOTAL` | Yes | Just `execute_with_retry(graph_rag.search, ...)` inside `_run_graph_rag_search()` — the most direct timer around the Neo4j query itself. `INITIAL_SEARCH` ≥ `SEARCH_TOTAL`. |
 | `RELEVANCE_FILTERING` | No | Time spent in `ContextRelevanceGate` re-scoring already-returned chunks using local embeddings. Runs after Neo4j returns results. |
@@ -108,3 +111,11 @@ Always the first key recorded, before any routing logic.
 **Measures:** `AnswerJudge.evaluate()` on the synthesis result — LLM call to decide whether the summary is usable. Recorded regardless of whether the judge accepts or rejects the answer.
 
 **Neo4j:** No.
+
+---
+
+## QUESTION_TOPICS *(topical summaries)*
+
+**Measures:** `RAGRouter._question_topics_summary()`, run before the standard topical summary: the wait for topics (`QUESTION_TOPICS_WAIT`), a retrieval limited to documents sharing a topic with the question, the summarizer, and the judge (`QUESTION_TOPICS_JUDGING`). When `question_topics_outcome` is `answered`, nothing else runs: `RETRIEVAL` and `SUMMARIZATION` are this pass, and there is no `ANSWER_JUDGING`. Otherwise they are the unfiltered pass, and this is the time the filter added. Temporal digests don't run it.
+
+**Neo4j:** Yes, the filtered retrieval.

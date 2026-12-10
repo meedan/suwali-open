@@ -12,7 +12,7 @@
 .banner {
   align-items: center;
   background-color: var(--background-color-popup);
-  border: solid 2px var(--color-green-33);
+  border: solid 2px var(--color-positive);
   border-radius: var(--border-radius-12);
   box-shadow: var(--drop-shadow);
   color: var(--text-color-primary);

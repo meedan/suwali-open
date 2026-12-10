@@ -21,14 +21,19 @@ from app.core.config import (
 )
 from app.core.constants import COHERE_MAX_EMBEDDING_CHARS
 from app.core.errors import EmbeddingTextTooLongError
-from app.core.llm_config import LLMConfig
+from app.core.llm_config import load_llm_config
+
+
+def _llm_timeout_seconds() -> float:
+    # embedders are cached process-wide and shared by every hub, so they use the hub-agnostic configuration
+    return load_llm_config(None).llm_timeout_seconds
 
 
 def _create_bedrock_embeddings(model_id: str) -> BedrockEmbeddings:
     start = time.perf_counter()
     logger.info(f"Using BEDROCK_COHERE model {model_id} for embedding")
     client = BedrockEmbeddings(
-        client=get_bedrock_client(read_timeout_seconds=LLMConfig().llm_timeout_seconds),
+        client=get_bedrock_client(read_timeout_seconds=_llm_timeout_seconds()),
         model_id=model_id,
     )
     duration = time.perf_counter() - start
@@ -59,7 +64,7 @@ def _create_legacy_embedder(
     model_name = embedding_model_name
     logger.info(f"Using {embedding_model_provider} model {model_name} for embedding")
     if embedding_model_provider == "OPENAI":
-        return OpenAIEmbeddings(model=model_name, timeout=LLMConfig().llm_timeout_seconds)
+        return OpenAIEmbeddings(model=model_name, timeout=_llm_timeout_seconds())
     return SentenceTransformerEmbeddings(model=model_name, rate_limit_handler=None, **sentence_transformer_config)
 
 
@@ -151,6 +156,7 @@ class EmbedderFactory:
 
     @classmethod
     def get_embedder(cls, *, purpose: Literal["index", "query"] = "query") -> Embedder:
+        """The embedder for the configured embedding model; index and query embeddings must use the same one."""
         start_time = time.perf_counter()
         config = Config()
 

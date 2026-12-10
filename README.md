@@ -38,6 +38,7 @@ suwali/
   - Expose port 3000 at a public HTTPS URL with a tunnel, such as [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) (`cloudflared tunnel --url http://localhost:3000`) or ngrok.
   - Set `CMS_API_EXTERNAL_URL` to that URL in `apps/cms-api/.env`. Recreate the `cms-api` container so it picks up the new value: stop the stack and start it again. `make restart` reuses the existing environment and is not enough.
 7. For local development, all the other values from the `.env` files can be used from the respective sample files.
+  - `./scripts/build-and-run.sh` stops when a sample file gains a variable your `.env` lacks, or changes the default of a variable your `.env` still has on an earlier default. It records the defaults it has seen in `.env.sample.seen`, next to each `.env`; running the script again keeps your current values.
 
 #### Build and run the APP
 ```bash

@@ -11,13 +11,13 @@ RSpec.describe ExternalResource, type: :model do
     it "validates scenarios is not empty" do
       external_resource = build(:external_resource, scenarios: [])
       expect(external_resource).not_to be_valid
-      expect(external_resource.errors[:base][0]).to include("can't be empty")
+      expect(external_resource.errors[:base][0]).to eq(I18n.t(:error_scenarios_empty))
     end
 
     it "validates scenarios is not nil" do
       external_resource = build(:external_resource, scenarios: nil)
       expect(external_resource).not_to be_valid
-      expect(external_resource.errors[:base][0]).to include("can't be empty")
+      expect(external_resource.errors[:base][0]).to eq(I18n.t(:error_scenarios_empty))
     end
 
     it "validates scenarios contains only valid values" do

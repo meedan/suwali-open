@@ -32,6 +32,16 @@ def _strip_reasoning_tags(message: BaseMessage) -> BaseMessage:
 strip_reasoning = RunnableLambda(_strip_reasoning_tags)
 
 
+# OpenAI's internal citation markup in private-use characters ("\ue200cite\ue202turn0\ue201") reads as "citeturn0"
+# the closing character is optional so a marker cut off mid-way still goes; markers hold no spaces
+CITATION_MARKER_PATTERN = re.compile(r"[ \t]*\ue200[^\ue200\ue201\s]*\ue201?")
+CITATION_MARKER_CHARS = re.compile(r"[\ue200-\ue202]")
+
+
+def strip_citation_markers(text: str) -> str:
+    return CITATION_MARKER_CHARS.sub("", CITATION_MARKER_PATTERN.sub("", text))
+
+
 # openai reports "length", bedrock (legacy and converse) reports "max_tokens"
 _TRUNCATION_FINISH_REASONS = frozenset({"length", "max_tokens"})
 
@@ -94,24 +104,29 @@ def _merge_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return merged
 
 
+# decoder messages whose e.pos is a single character that is safe to delete: the illegal comma, or the
+# backslash of a markdown escape (`\.`, `\&`, `\_`) the model copied verbatim from the document
+_DELETABLE_CHAR_ERRORS = {"trailing comma": "trailing comma", "Invalid \\escape": "invalid backslash escape"}
+
+
 def _loads(text: str) -> Any:
-    # decoder's e.pos is the illegal comma; deleting it cannot touch commas inside strings
     current = text
-    repaired = False
+    repaired: set[str] = set()
     while True:
         try:
             obj = json.loads(current, object_pairs_hook=_merge_duplicate_keys)
         except json.JSONDecodeError as e:
-            if "trailing comma" not in e.msg or e.pos is None:
+            kind = next((label for msg, label in _DELETABLE_CHAR_ERRORS.items() if msg in e.msg), None)
+            if kind is None or e.pos is None:
                 raise
             stripped = current[: e.pos] + current[e.pos + 1 :]
             if stripped == current:
                 raise
             current = stripped
-            repaired = True
+            repaired.add(kind)
             continue
-        if repaired:
-            logger.warning("Repaired trailing comma in LLM JSON output")
+        for kind in sorted(repaired):
+            logger.warning(f"Repaired {kind} in LLM JSON output")
         return obj
 
 

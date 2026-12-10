@@ -1,12 +1,9 @@
-import { FormattedDate, FormattedMessage } from 'react-intl';
+import { FormattedMessage } from 'react-intl';
 
-import { datetimeFormatOptions } from '@helpers/platform-admin';
+import type { AdminHubMilestones } from '@services/AdminService';
 
-import type { AdminHubActivityEvent, AdminHubDetail } from '@services/AdminService';
-
-import styles from './HubDetails.module.css';
-import { daysSinceCreation, deriveMilestones, type MilestoneKey } from './hubMilestones';
-import StatusValue from './StatusValue';
+import { deriveMilestones, type MilestoneKey } from './hubMilestones';
+import MilestoneProgress from './MilestoneProgress';
 
 const milestoneLabel = (key: MilestoneKey) => {
   switch (key) {
@@ -24,65 +21,35 @@ const milestoneLabel = (key: MilestoneKey) => {
 };
 
 interface HubMilestoneProgressProps {
-  hub: Pick<AdminHubDetail, 'created_at'>;
-  events: AdminHubActivityEvent[];
-  pending?: boolean;
+  hub: { created_at: string; milestones: AdminHubMilestones };
 }
 
-const HubMilestoneProgress = ({ hub, events, pending = false }: HubMilestoneProgressProps) => {
-  // An empty event list is indistinguishable from one that hasn't loaded, and every milestone
-  // would render as "Not yet" — an admin reading that as fact would conclude the hub never added
-  // a source or converted, which is the opposite of what a slow load should imply.
-  if (pending) return null;
-
-  const milestones = deriveMilestones(hub, events);
-
+const HubMilestoneProgress = ({ hub }: HubMilestoneProgressProps) => {
   return (
-    <section className={styles.milestoneProgress}>
-      <ul>
-        {milestones.map((milestone) => {
-          const reached = milestone.at !== null;
-          const days = reached && milestone.key !== 'hub_created' ? daysSinceCreation(hub.created_at, milestone.at!) : null;
-
-          return (
-            <li key={milestone.key}>
-              <StatusValue status={reached ? 'green' : 'yellow'}>
-                <div className={styles.milestoneLabel}>
-                  <span>{milestoneLabel(milestone.key)}</span>
-                  <span className={styles.milestoneDate}>
-                    {!reached ? (
-                      <FormattedMessage
-                        id="admin.hubDetailMilestoneNotYet"
-                        defaultMessage="Not yet"
-                        description="Shown for a milestone the hub has not reached yet, styled as the page’s “worth checking” status"
-                      />
-                    ) : days === 0 ? (
-                      <FormattedMessage
-                        id="admin.hubDetailMilestoneSameDay"
-                        defaultMessage="Same day"
-                        description="Shown when a milestone was reached on the same day the hub was created"
-                      />
-                    ) : days !== null ? (
-                      <FormattedMessage
-                        id="admin.hubDetailMilestoneDaysAfterCreation"
-                        defaultMessage="{days, plural, one {# day after creation} other {# days after creation}}"
-                        description="Elapsed time between hub creation and a later milestone being reached"
-                        values={{days}}
-                      />
-                    ) : null}
-                  </span>
-                  {reached && (
-                    <time dateTime={milestone.at!}>
-                      <FormattedDate value={milestone.at!} {...datetimeFormatOptions} />
-                    </time>
-                  )}
-                </div>
-              </StatusValue>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+    <MilestoneProgress
+      milestones={deriveMilestones(hub).map(milestone => ({ ...milestone, label: milestoneLabel(milestone.key) }))}
+      notYetLabel={
+        <FormattedMessage
+          id="admin.hubDetailMilestoneNotYet"
+          defaultMessage="Not yet"
+          description="Shown for a milestone the hub has not reached yet, styled as the page’s “worth checking” status"
+        />
+      }
+      elapsedLabel={days => days === 0 ? (
+        <FormattedMessage
+          id="admin.hubDetailMilestoneSameDay"
+          defaultMessage="Same day"
+          description="Shown when a milestone was reached on the same day the hub was created"
+        />
+      ) : (
+        <FormattedMessage
+          id="admin.hubDetailMilestoneDaysAfterCreation"
+          defaultMessage="{days, plural, one {# day after creation} other {# days after creation}}"
+          description="Elapsed time between hub creation and a later milestone being reached"
+          values={{days}}
+        />
+      )}
+    />
   );
 };
 

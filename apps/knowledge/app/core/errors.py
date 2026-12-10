@@ -5,7 +5,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from loguru import logger
 
 from app.core.constants import PLAIN_TEXT_ONLY_INSTRUCTION, RESOURCE_DISPLAY_DATA_INSTRUCTION
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import LLMConfig, create_chat_model, current_llm_config
 from app.models.chat import ContextNote, ErrorType, ExternalResource
 
 
@@ -183,6 +183,7 @@ def get_error_message(
     force_all_resources: bool = True,
     error_description: str | None = None,
     fallback_message: str | None = None,
+    llm_config: LLMConfig | None = None,
 ) -> str:
     """Generate a localized error/fallback message, optionally surfacing support resources.
 
@@ -215,7 +216,9 @@ def get_error_message(
     if external_resources is not None and len(external_resources) > 1 and not force_all_resources:
         from app.services.resource_selector import select_resources
 
-        external_resources = select_resources(external_resources, question=question, notes=notes) or None
+        external_resources = (
+            select_resources(external_resources, question=question, notes=notes, llm_config=llm_config) or None
+        )
     gated_resources = (external_resources or []) + questions
 
     # Fallback messages in case LLM call fails
@@ -309,7 +312,7 @@ Rules:
     }
 
     try:
-        llm_config = LLMConfig()
+        llm_config = llm_config or current_llm_config()
         model = create_chat_model(llm_config.llm_error_handler, llm_config)
 
         chain = prompt | model

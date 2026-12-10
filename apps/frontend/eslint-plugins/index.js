@@ -9,6 +9,8 @@ import formattedMessageDescription from './formatted-message-description.js';
 import formattedMessageKey from './formatted-message-key.js';
 import formattedMessageTagName from './formatted-message-tag-name.js';
 import noHardcodedUiText from './no-hardcoded-ui-text.js';
+import pluralFullSentence from './plural-full-sentence.js';
+import punctuationInsideMessage from './punctuation-inside-message.js';
 import typographyApostrophes from './typography-apostrophes.js';
 import typographyQuotes from './typography-quotes.js';
 
@@ -18,6 +20,8 @@ export default {
     'formatted-message-key': formattedMessageKey.rules['formatted-message-key'],
     'formatted-message-tag-name': formattedMessageTagName,
     'no-hardcoded-ui-text': noHardcodedUiText,
+    'plural-full-sentence': pluralFullSentence,
+    'punctuation-inside-message': punctuationInsideMessage,
     'typography-apostrophes': typographyApostrophes,
     'typography-quotes': typographyQuotes,
   },

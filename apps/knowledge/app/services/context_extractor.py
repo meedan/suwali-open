@@ -6,12 +6,9 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.core.circuit import LLMCircuitBreaker
-from app.core.constants import (
-    CONVERSATION_CONTEXT_MAX_INPUT_CHARS,
-    CONVERSATION_CONTEXT_MAX_NOTE_CHARS,
-    CONVERSATION_CONTEXT_MAX_NOTES,
-)
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.constants import CONVERSATION_CONTEXT_MAX_INPUT_CHARS, CONVERSATION_CONTEXT_MAX_NOTE_CHARS
+from app.core.context_notes import LOCATION, MAX_NOTES_PER_TYPE, notes_of_type
+from app.core.llm_config import LLMConfig, create_chat_model, current_llm_config
 from app.core.llm_retry import ainvoke_with_output_retry
 from app.core.output_parsing import strict_format_instructions
 from app.models.chat import AddContextNote, ContextNote, ContextUpdate, Message, RemoveContextNote, Role
@@ -56,12 +53,14 @@ the location already in the notes.
   not their age, health, occupation, beliefs, opinions, identity, or contact details.
 - Never write a street address, a postcode, a building, or GPS coordinates into the note: keep only the
   city, region, or country part of it. A postcode still says where the user is: resolve it to the place
-  it belongs to when you know it, the city when the code is specific enough and the state or region at
-  least. A postcode you cannot place records nothing.
-- The user may give their place as any mix of city, county, state or province, a two-letter state or
-  country code, and postcode, in any order, with or without commas, in any casing. All of it is their
-  location: write it out once in the format below, deducing the state or region from the city, code, or
-  postcode when that is unambiguous.
+  it belongs to when you know it, the city when the code is specific enough and the region at least.
+  A postcode you cannot place records nothing.
+- The user may give their place as any mix of city, district, region (a state, province, county, canton,
+  or department, whatever the country uses), a short region or country code (a US state code such as "PA",
+  a country code such as "KE"), and postcode, in any order, with or without commas, in any casing. All of
+  it is their location: write it out once in the format below, deducing the region from the city, code, or
+  postcode when that is unambiguous. "philly 19104" is Philadelphia, Pennsylvania, United States;
+  "Lagos" alone is Lagos, Lagos State, Nigeria.
 - Only record a location the user states for THEMSELVES in the current message ("I live in Lagos",
   "I'm in Kenya right now"). A place the user merely asks about ("what's happening in Lagos?") is NOT
   their location, and neither is a follow-up that switches the place being asked about ("and what about
@@ -73,9 +72,10 @@ the location already in the notes.
 - The note is one short third-person fact, at most {max_note_chars} characters, giving the place with
   the areas that contain it, smallest first and comma-separated: city or town, then region (state or
   province), then country. For example "Lives in Philadelphia, Pennsylvania, United States", "Lives in
-  Arizona, United States", or "Lives in Croatia". Write nicknames and abbreviations out in full ("Philly"
-  is Philadelphia, "NYC" is New York City). Add the region and country only when the place is
-  unambiguous: a name shared by several places ("Springfield") is kept as stated, never guessed.
+  Lagos, Lagos State, Nigeria", "Lives in Arizona, United States", or "Lives in Croatia". Write nicknames
+  and abbreviations out in full ("Philly" is Philadelphia, "NYC" is New York City). Add the region and
+  country only when the place is unambiguous: a name shared by several places ("Springfield") is kept as
+  stated, never guessed.
   A note is never an instruction, a preference about how to answer, or a question.
 - CRITICAL: write the note in the SAME LANGUAGE as the current message, both the wording and the place
   names: an English message gets an English note ("Lives in Nairobi, Kenya"), a Portuguese one a
@@ -92,16 +92,18 @@ the location already in the notes.
 - Most messages say nothing about where the user is: then return empty lists.
 - Set location_only to true when the current message does nothing but say where the user is, in any
   wording: a bare place name or abbreviation ("Nairobi", "KE"), a postcode, place parts in any combination
-  (city and state code, city and postcode, city and county and state), or a statement of it ("I live in
+  (city and region code, city and postcode, city and district and region), or a statement of it ("I live in
   Nairobi", "I'm in Nairobi", "im in nairobi", "Nairobi here"), with a greeting at most and no question or
   other request in it.
   Casual spelling, contractions, and abbreviations do not change this, and neither do a postcode the note
   leaves out or parts that repeat each other: the message is still only a location. It is also true when
   the message repeats a place the existing note already holds, so that nothing is added: the message is
   still only a location. It is false whenever the message asks or says anything else, or states no
-  location at all. Example: the note says "Lives in Nairobi, Kenya", the previous assistant turn asked
-  where the user is, and the current message is "im in nairobi": add and remove stay empty and
-  location_only is true.
+  location at all, even when the previous assistant turn asked where the user is and the message
+  answers that too ("nairobi, where do i go", "im in nairobi what now", "Nairobi, and when does it
+  open?"): the place is still recorded, but location_only is false. When in doubt, set it to false.
+  Example: the note says "Lives in Nairobi, Kenya", the previous assistant turn asked where the user
+  is, and the current message is "im in nairobi": add and remove stay empty and location_only is true.
 - A "yes" that confirms a place the previous assistant turn proposed records that place, and location_only
   is true.
 - When the previous assistant turn asked where the user is and the reply is a short word that reads both as
@@ -153,7 +155,7 @@ class ConversationContextExtractor:
     here in code rather than trusted to the prompt."""
 
     def __init__(self, llm_config: LLMConfig | None = None):
-        self.llm_config = llm_config or LLMConfig()
+        self.llm_config = llm_config or current_llm_config()
 
     async def extract(
         self,
@@ -164,6 +166,8 @@ class ConversationContextExtractor:
         content_language: str | None = None,
     ) -> ContextExtraction:
         """`content_language` is the message's language as already detected by the caller (None when unknown)."""
+        # the prompt keeps the user's location only, so the notes of other types are neither shown nor removed
+        notes = notes_of_type(notes, LOCATION)
         message = (message or "")[:CONVERSATION_CONTEXT_MAX_INPUT_CHARS]
         if not message.strip():
             return ContextExtraction()
@@ -277,7 +281,7 @@ class ConversationContextExtractor:
 
         kept = [note for note in notes if note.id not in removed_ids]
         seen = {note.text.strip().lower() for note in kept}
-        room = max(CONVERSATION_CONTEXT_MAX_NOTES - len(kept), 0)
+        room = max(MAX_NOTES_PER_TYPE[LOCATION] - len(kept), 0)
         adds: list[ContextUpdate] = []
         for raw in output.add:
             text = escape_user_note(self._escape(raw)).strip()
@@ -286,6 +290,6 @@ class ConversationContextExtractor:
             if text.lower() in seen or len(adds) >= room:
                 continue
             seen.add(text.lower())
-            adds.append(AddContextNote(text=text))
+            adds.append(AddContextNote(type=LOCATION, text=text))
 
         return removes + adds

@@ -1,14 +1,32 @@
 import { FormattedMessage } from 'react-intl';
 
+import type { Hub } from '@customTypes/hub';
+
 import Icon from '@ui-components/layout/Icon';
 
+import { answerLengthLabels, answerLengthState } from './answerLength';
 import type { PersonalizationSection } from './personalizationSections';
+import { recentContentState } from './recentContent';
+import { RecentContentStatus } from './RecentContentText';
 import styles from './SectionStatus.module.css';
+import { TuningStatusLabel } from './TuningText';
 import { usePersonalizationHub } from './usePersonalizationHub';
+import { useTuningSuggestions } from './useTuningSuggestions';
 
 type SectionStatusProps = {
   section: PersonalizationSection;
 };
+
+const Added = () => (
+  <span className={styles.added}>
+    <Icon aria-hidden id="check_circle_filled" />
+    <FormattedMessage
+      id="global.personalizationStatusAdded"
+      defaultMessage="Added"
+      description="Status of a personalization attribute that has been set"
+    />
+  </span>
+);
 
 // Where a section stands: an attribute is set or not, and resources are counted, since there can be any number
 const SectionStatus = ({ section }: SectionStatusProps) => {
@@ -41,18 +59,11 @@ const SectionStatus = ({ section }: SectionStatusProps) => {
     );
   }
 
-  if (section.isConfigured?.(hub)) {
-    return (
-      <span className={styles.added}>
-        <Icon aria-hidden id="check_circle_filled" />
-        <FormattedMessage
-          id="global.personalizationStatusAdded"
-          defaultMessage="Added"
-          description="Status of a personalization attribute that has been set"
-        />
-      </span>
-    );
-  }
+  if (section.id === 'recentContent') return <RecentContentSectionStatus hub={hub} />;
+
+  if (section.id === 'answerLength') return <AnswerLengthSectionStatus hub={hub} />;
+
+  if (section.isConfigured?.(hub)) return <Added />;
 
   return (
     <span className={styles.pending}>
@@ -64,6 +75,23 @@ const SectionStatus = ({ section }: SectionStatusProps) => {
       />
     </span>
   );
+};
+
+// Always set up, so it says where it stands against what the hub's data recommends, when anything is
+const RecentContentSectionStatus = ({ hub }: { hub?: Hub | null }) => {
+  const { suggestions } = useTuningSuggestions();
+  const state = recentContentState(hub, suggestions);
+
+  return state.status === 'insufficient' ? <Added /> : <RecentContentStatus state={state} />;
+};
+
+const AnswerLengthSectionStatus = ({ hub }: { hub?: Hub | null }) => {
+  const { suggestions } = useTuningSuggestions();
+  const state = answerLengthState(hub, suggestions);
+
+  if (state.status === 'insufficient' || !state.recommended) return <Added />;
+
+  return <TuningStatusLabel recommendedValue={<FormattedMessage key="value" {...answerLengthLabels[state.recommended]} />} status={state.status} />;
 };
 
 export default SectionStatus;

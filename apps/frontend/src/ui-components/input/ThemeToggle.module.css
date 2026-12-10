@@ -30,7 +30,7 @@
 
     &[data-state="on"] {
       background-color: inherit;
-      outline: solid 3px var(--color-green-33);
+      outline: solid 3px var(--color-positive);
     }
   }
 

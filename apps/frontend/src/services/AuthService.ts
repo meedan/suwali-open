@@ -37,8 +37,11 @@ type SignupResponse = {
   errors?: string[] | string;
 };
 
-export const signup = async (email: string, password: string, inviteCode: string): Promise<SignupResponse> => {
-  const response = await NetworkLayer.post<SignupResponse>('/signup', { user: { email, password, invite_code: inviteCode } });
+// With an invitation token, the account is created confirmed and joins the invitation's hub
+export const signup = async (email: string, password: string, invitationToken?: string): Promise<SignupResponse> => {
+  const response = await NetworkLayer.post<SignupResponse>('/signup', {
+    user: { email, password, invitation_token: invitationToken },
+  });
   return response.data;
 };
 

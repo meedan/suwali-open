@@ -3,15 +3,16 @@ from unittest.mock import AsyncMock, patch
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
-from app.core.config import Config
+from app.core.hub_config import HubConfig
 from app.core.llm_config import LLMConfig
 from app.services.topic_extractor import TopicExtractor
+from tests.conftest import make_settings
 
 _LONG_TEXT = "The general election results were announced today across the country. " * 5
 
 
-def _extractor(config: Config | None = None) -> TopicExtractor:
-    return TopicExtractor(config=config or Config(), llm_config=LLMConfig())
+def _extractor(config: HubConfig | None = None) -> TopicExtractor:
+    return TopicExtractor(settings=make_settings(hub=config))
 
 
 async def test_extract_normalizes_and_dedupes() -> None:
@@ -25,7 +26,7 @@ async def test_extract_normalizes_and_dedupes() -> None:
 
 
 async def test_extract_truncates_to_max_count() -> None:
-    extractor = _extractor(Config().model_copy(update={"topic_extraction_max_count": 2}))
+    extractor = _extractor(HubConfig().model_copy(update={"topic_extraction_max_count": 2}))
     with patch.object(TopicExtractor, "_extract_with_llm", return_value=["A", "B", "C", "D"]):
         result = await extractor.extract(_LONG_TEXT, [], content_language="en")
 
@@ -59,7 +60,7 @@ async def test_extract_returns_empty_on_llm_error() -> None:
 
 
 def test_select_candidate_topics_caps_and_dedupes() -> None:
-    extractor = _extractor(Config().model_copy(update={"topic_extraction_max_existing": 2}))
+    extractor = _extractor(HubConfig().model_copy(update={"topic_extraction_max_existing": 2}))
 
     candidates = extractor._select_candidate_topics(["Elections", "elections", "Climate", "Economy"])
 
@@ -75,7 +76,7 @@ def test_select_candidate_topics_keeps_all_languages() -> None:
 
 
 async def test_extract_passes_capped_candidates_to_llm() -> None:
-    extractor = _extractor(Config().model_copy(update={"topic_extraction_max_existing": 1}))
+    extractor = _extractor(HubConfig().model_copy(update={"topic_extraction_max_existing": 1}))
     with patch.object(TopicExtractor, "_extract_with_llm", return_value=["Elections"]) as mock_llm:
         await extractor.extract(_LONG_TEXT, ["United States", "Climate Policy"], content_language="en")
 
@@ -147,7 +148,7 @@ async def test_extract_prompt_omits_content_language_block_when_unknown() -> Non
 
 def test_extract_with_llm_uses_ingestion_timeout() -> None:
     llm_config = LLMConfig()
-    extractor = TopicExtractor(config=Config(), llm_config=llm_config)
+    extractor = TopicExtractor(settings=make_settings(llm=llm_config))
 
     with patch("app.services.topic_extractor.create_chat_model") as mock_create_chat_model:
         mock_create_chat_model.return_value = RunnableLambda(lambda _: AIMessage(content='{"topics": ["Elections"]}'))

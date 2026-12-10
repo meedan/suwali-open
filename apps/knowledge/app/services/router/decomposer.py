@@ -7,9 +7,9 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.core.circuit import LLMCircuitBreaker
-from app.core.config import Config
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import create_chat_model
 from app.core.output_parsing import ainvoke_with_empty_content_retry, strict_format_instructions, strip_reasoning
+from app.core.settings import Settings, current_settings
 from app.services.router.models import (
     ClassificationResult,
     DecompositionResult,
@@ -101,9 +101,8 @@ Output:
 """
     )
 
-    def __init__(self) -> None:
-        self.config = Config()
-        self.llm_config = LLMConfig()
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or current_settings()
 
     @staticmethod
     def build_result_from_llm(
@@ -173,7 +172,7 @@ Output:
                 reasoning=f"Intent is {classification.intent.value}; decomposition not applicable",
             )
 
-        if not self.config.router_enable_decomposition:
+        if not self.settings.hub.router_enable_decomposition:
             logger.debug("Query decomposition disabled via config")
             return DecompositionResult(
                 should_decompose=False,
@@ -201,8 +200,8 @@ Output:
             result = QueryDecomposer.build_result_from_llm(
                 query,
                 llm_out,
-                enabled=self.config.router_enable_decomposition,
-                max_subqueries=self.config.router_decomposition_max_subqueries,
+                enabled=self.settings.hub.router_enable_decomposition,
+                max_subqueries=self.settings.hub.router_decomposition_max_subqueries,
             )
 
             if result.should_decompose:
@@ -234,7 +233,7 @@ Output:
         )
         output_format = strict_format_instructions(parser)
 
-        model = create_chat_model(self.llm_config.llm_decomposer, self.llm_config)
+        model = create_chat_model(self.settings.llm.llm_decomposer, self.settings.llm)
 
         sources = [route.source.value for route in classification.routes]
 

@@ -1,27 +1,22 @@
-.languageRows {
+.options,
+.languageOptions {
   display: flex;
-  flex-flow: column nowrap;
+  flex-direction: column;
+}
+
+.options {
   gap: 12px;
 }
 
-.languageRow {
-  align-items: center;
-  display: flex;
+.languageOptions {
   gap: 8px;
-  position: relative;
+  padding-inline: 2em;
+}
 
-  .languageOption {
-    padding: 16px;
-  }
+.paragraph {
+  display: block;
 
-  .languageOption.languageOptionImplied {
-    border-color: var(--border-color-input-enabled);
-    outline: none;
-  }
-
-  .languageDefault {
-    inset-block-start: 12px;
-    inset-inline-end: 16px;
-    position: absolute;
+  & + & {
+    margin-block-start: 16px;
   }
 }

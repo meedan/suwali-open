@@ -103,8 +103,17 @@ vi.mock('@ui-components/input/Button', () => ({
     <button aria-label={ariaLabel} aria-expanded={ariaExpanded} onClick={onClick}>
       {iconLeft}
     </button>
-  )
+  ),
+  ButtonLink: ({ to, 'aria-label': ariaLabel, 'aria-current': ariaCurrent }: {
+    to: string;
+    'aria-label'?: string;
+    'aria-current'?: 'page';
+  }) => <a href={to} aria-label={ariaLabel} aria-current={ariaCurrent} />,
 }));
+
+const updates = vi.hoisted(() => ({ unreadCount: 0 }));
+vi.mock('@hooks/useUpdates', () => ({ useUpdates: () => updates }));
+vi.mock('@hooks/useHubPath', () => ({ useHubPath: () => (path: string) => `/hub/1${path}` }));
 
 vi.mock('@ui-components/layout/Icon', () => ({
   default: ({ id }: { id: string }) => <span data-testid={`icon-${id}`}>{id}</span>
@@ -402,6 +411,28 @@ describe('Layout', () => {
 
       fireEvent.click(toggleButton);
       expect(toggleButton).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('links to Suwali updates', () => {
+      updates.unreadCount = 0;
+      renderWithProviders(
+        <Layout>
+          <Layout.Main>Main</Layout.Main>
+        </Layout>
+      );
+
+      expect(screen.getByRole('link', { name: 'Suwali updates' })).toHaveAttribute('href', '/hub/1/updates');
+    });
+
+    it('says when there are updates the person hasn’t read', () => {
+      updates.unreadCount = 2;
+      renderWithProviders(
+        <Layout>
+          <Layout.Main>Main</Layout.Main>
+        </Layout>
+      );
+
+      expect(screen.getByRole('link', { name: 'Suwali updates, new updates available' })).toBeInTheDocument();
     });
   });
 

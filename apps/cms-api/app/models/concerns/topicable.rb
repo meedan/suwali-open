@@ -14,6 +14,10 @@ module Topicable
     # A subquery, not a join, so an item with two of the topics is still one row for pagination
     scope :tagged_with, ->(topic_ids) { where(id: TopicItem.where(item_type: polymorphic_name, topic_id: topic_ids).select(:item_id)) }
 
+    scope :tagged, -> {
+      where("EXISTS (SELECT 1 FROM topic_items WHERE topic_items.item_type = ? AND topic_items.item_id = #{quoted_table_name}.id)", polymorphic_name)
+    }
+
     # NOT EXISTS rather than NOT IN, which Postgres can't plan as an anti-join
     scope :untagged, -> {
       where("NOT EXISTS (SELECT 1 FROM topic_items WHERE topic_items.item_type = ? AND topic_items.item_id = #{quoted_table_name}.id)", polymorphic_name)

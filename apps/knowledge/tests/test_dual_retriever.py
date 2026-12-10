@@ -19,9 +19,11 @@ from app.services.dual_retriever import (
     build_recency_window_filter,
     build_retrieval_query,
     build_temporal_filters,
+    question_topics_predicate,
     relevance_gate_cypher_min_cosine,
     temporal_scoring_fragments,
 )
+from app.services.neo4j_client import Neo4jClient
 
 
 def _build_person_filter_clause(person_names: list[str]) -> str:
@@ -204,9 +206,49 @@ def test_search_keeps_semantic_record_on_partial_overlap() -> None:
     dr = _make_dual_retriever(sem, tmp)
     result = dr.search("query", top_k=5)
 
-    # d1, d3 only exist in semantic — record is kept (accepts d2 duplication).
+    # d1, d3 only exist in semantic — record is kept, minus the d2 chunk the temporal leg already carries
     assert len(result.items) == 2
     assert result.items[0].content == str(tmp_rec)
+    kept = Neo4jClient.parse_neo4j_record_str(result.items[1].content)
+    assert kept["document_ids_used"] == "d1|d2|d3"
+    assert kept["retrieved_chunks"].split(RETRIEVED_CHUNKS_SEPARATOR) == ["Content for d1", "Content for d3"]
+    assert kept["chunk_scores"] == "0.9|0.9"
+    assert "Content for d2" not in kept["context"]
+    assert kept["context"].startswith('=== text ===\n<DOCUMENT ref="d1">')
+    assert kept["context"].endswith("\n\n=== kg_rels ===\n")
+
+
+def test_search_drops_semantic_record_whose_chunks_are_all_in_temporal() -> None:
+    """Unique doc ids alone do not keep a record when every chunk is already in the temporal leg."""
+    shared = {"d1": "Shared passage", "d2": "Shared passage"}
+    sem_rec = _make_retriever_record(["d1", "d2"], chunks=shared)
+    tmp_rec = _make_retriever_record(["d2"], chunks=shared)
+    sem = _mock_retriever([sem_rec])
+    tmp = _mock_retriever([tmp_rec])
+
+    dr = _make_dual_retriever(sem, tmp)
+    result = dr.search("query", top_k=5)
+
+    assert [i.content for i in result.items] == [str(tmp_rec)]
+
+
+def test_search_keeps_semantic_record_whole_when_chunk_fields_do_not_align() -> None:
+    """A record whose scores and blocks disagree cannot be filtered by index and is passed through untouched."""
+    sem_rec = Record(  # type: ignore[no-untyped-call]
+        {
+            "document_count": 2,
+            "document_ids_used": "d1|d2",
+            "retrieved_chunks": RETRIEVED_CHUNKS_SEPARATOR.join(["Content for d1", "Content for d2"]),
+            "chunk_scores": "0.9",
+            "entities": "",
+            "context": '=== text ===\n<DOCUMENT ref="d1">\nContent for d1\n</DOCUMENT>',
+        }
+    )
+    tmp_rec = _make_retriever_record(["d2"])
+    dr = _make_dual_retriever(_mock_retriever([sem_rec]), _mock_retriever([tmp_rec]))
+
+    result = dr.search("query", top_k=5)
+
     assert result.items[1].content == str(sem_rec)
 
 
@@ -507,6 +549,23 @@ class TestTemporalContextReferenceDateFull:
 
 
 class TestBuildRetrievalQuery:
+    def test_max_content_age_filters_chunks_before_ranking(self) -> None:
+        cutoff = "(chunk.published_at IS NULL OR chunk.published_at >= datetime() - duration({days: 730}))"
+        assert cutoff not in build_retrieval_query(1, 100, 200, 500, 3000)
+        query = build_retrieval_query(1, 100, 200, 500, 3000, person_names=["Ana"], max_content_age_days=730)
+        assert f"AND {cutoff}" in query.split("ORDER BY")[0]
+
+    def test_question_topics_filter_documents_before_ranking(self) -> None:
+        assert "HAS_TOPIC" not in build_retrieval_query(1, 100, 200, 500, 3000)
+        query = build_retrieval_query(1, 100, 200, 500, 3000, max_content_age_days=730, question_topics=["health"])
+        assert f"AND {question_topics_predicate(1, ['health'])}" in query.split("ORDER BY")[0]
+
+    def test_question_topics_cut_overfetched_candidates_before_weighting(self) -> None:
+        trim = "WITH d, chunk, score ORDER BY score DESC LIMIT 5"
+        assert trim not in build_retrieval_query(1, 100, 200, 500, 3000, scoped_candidate_limit=5)
+        query = build_retrieval_query(1, 100, 200, 500, 3000, question_topics=["health"], scoped_candidate_limit=5)
+        assert query.index("$question_topics") < query.index(trim) < query.index("AS priority_weight")
+
     def test_default_query_has_tier_weighted_ordering(self) -> None:
         query = build_retrieval_query(1, 100, 200, 500, 3000)
         assert "ORDER BY ranked_score DESC" in query
@@ -730,6 +789,7 @@ class TestBuildRetrievalQuery:
 
         query = build_retrieval_query(1, 100, 200, 500, 3000)
         assert f"'<{SOURCE_DOCUMENT_TAG}', '&lt;{SOURCE_DOCUMENT_TAG}'" in query
+        assert f"'</{SOURCE_DOCUMENT_TAG}', '&lt;/{SOURCE_DOCUMENT_TAG}'" in query
         # the escape wraps the truncated text expression, not just one branch
         assert "replace(CASE WHEN size(ci[1])" in query
 
@@ -1042,3 +1102,33 @@ class TestDocIds:
     def test_single_doc_id(self) -> None:
         rec = _make_retriever_record(["only_one"])
         assert _doc_ids(rec) == {"only_one"}
+
+
+class TestQuestionTopics:
+    def test_off_without_topics(self) -> None:
+        assert question_topics_predicate(1, None) is None
+        assert question_topics_predicate(1, []) is None
+
+    def test_names_are_bound_not_written_into_the_query(self) -> None:
+        assert question_topics_predicate(7, ["x'] OR true //"]) == (
+            "(NOT EXISTS { (d)-[:HAS_TOPIC]->(:Topic_7) }"
+            " OR EXISTS { (d)-[:HAS_TOPIC]->(t:Topic_7) WHERE t.name IN $question_topics })"
+        )
+
+    def test_dual_retriever_binds_params_on_both_legs(self) -> None:
+        semantic, temporal = _mock_retriever([]), _mock_retriever([])
+        params = {"question_topics": ["health"]}
+
+        _make_dual_retriever(semantic, temporal).get_search_results("q", query_params=params)
+
+        # a temporal leg without them fails silently
+        assert semantic.get_search_results.call_args[1]["query_params"] == params
+        assert temporal.get_search_results.call_args[1]["query_params"] == params
+
+    def test_recency_first_retriever_binds_params(self) -> None:
+        vector_retriever = _mock_retriever([])
+        params = {"question_topics": ["health"]}
+
+        RecencyFirstRetriever(vector_retriever, {}).get_search_results("q", query_params=params)
+
+        assert vector_retriever.get_search_results.call_args[1]["query_params"] == params

@@ -5,6 +5,8 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { deleteAdminHub } from '@services/AdminService';
 
+import { useSession } from '@root/SessionContext';
+
 import { useToast } from '@hooks/useToast';
 
 import Button from '@ui-components/input/Button';
@@ -36,6 +38,7 @@ const DeleteHubModal = ({ hubId, hubName, open, onOpenChange }: Props) => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const session = useSession();
   const [submitting, setSubmitting] = useState(false);
 
   const handleDelete = async () => {
@@ -45,9 +48,10 @@ const DeleteHubModal = ({ hubId, hubName, open, onOpenChange }: Props) => {
     try {
       await deleteAdminHub(hubId);
       await queryClient.invalidateQueries({ queryKey: ['/admin/hubs'] });
+      await session.forgetHub(hubId);
       toast('success', intl.formatMessage(messages.success));
       onOpenChange(false);
-      navigate('/platform-admin');
+      navigate('/platform-admin/hubs');
     } catch {
       toast('error', intl.formatMessage(messages.error));
     } finally {

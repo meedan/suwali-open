@@ -17,7 +17,12 @@ from app.services.router.models import (
     QueryIntent,
     SynthesisType,
 )
-from app.services.router.prompts import LOCATION_ONLY_REPLY, USER_LOCATION_DEPENDENCE
+from app.services.router.prompts import (
+    ELECTION_RESULTS_DETECTION,
+    LOCATION_ONLY_REPLY,
+    USER_LOCATION_DEPENDENCE,
+    VOTE_RECOMMENDATION_DETECTION,
+)
 
 
 def _configure_pipeline_mocks(
@@ -62,15 +67,12 @@ def patched_config() -> Generator[MagicMock, None, None]:
     """Configure both Config patches needed because UnifiedClassifierDecomposer
     instantiates an inner QueryClassifier."""
     with (
-        patch("app.services.router.classifier_decomposer.Config") as mock_cd_config,
-        patch("app.services.router.classifier_decomposer.LLMConfig"),
-        patch("app.services.router.classifier.Config") as mock_classifier_config,
-        patch("app.services.router.classifier.LLMConfig"),
+        patch("app.services.router.classifier_decomposer.current_settings") as mock_cd_settings,
+        patch("app.services.router.classifier.current_settings"),
     ):
-        cfg = mock_cd_config.return_value
+        cfg = mock_cd_settings.return_value.hub
         cfg.router_enable_decomposition = True
         cfg.router_decomposition_max_subqueries = 5
-        mock_classifier_config.return_value = cfg
         yield cfg
 
 
@@ -759,6 +761,17 @@ def test_unified_prompt_asks_for_the_location_only_verdict() -> None:
     assert LOCATION_ONLY_REPLY in UnifiedClassifierDecomposer.UNIFIED_PROMPT
 
 
+def test_unified_prompt_leaves_the_election_steps_to_the_hub_flag() -> None:
+    prompt = UnifiedClassifierDecomposer.UNIFIED_PROMPT
+    assert "{election_steps}" in prompt
+    assert VOTE_RECOMMENDATION_DETECTION not in prompt
+    assert ELECTION_RESULTS_DETECTION not in prompt
+    # the no-op decomposition branch and the synthesis rule name the verdicts too; same gate
+    assert "{election_decomposition_noop_clause}" in prompt
+    assert "{election_synthesis_rule}" in prompt
+    assert "`classification.is_vote_recommendation` is true" not in prompt
+
+
 @patch("app.services.router.classifier_decomposer.create_chat_model")
 @patch("app.services.router.classifier_decomposer.PydanticOutputParser")
 @patch("app.services.router.classifier_decomposer.PromptTemplate.from_template")
@@ -817,7 +830,7 @@ async def test_heuristic_question_goes_to_the_llm_while_no_location_note_exists(
         ),
         decomposition=LLMDecompositionOutput(should_decompose=False, sub_queries=[], reasoning="Single lookup"),
     )
-    mock_context.location_gate_enabled = True
+    mock_context.hub_tuning.required_context = ["location"]
     mock_context.conversation_context = []
 
     classification, _ = await UnifiedClassifierDecomposer().analyze(
@@ -829,16 +842,16 @@ async def test_heuristic_question_goes_to_the_llm_while_no_location_note_exists(
 
 
 @pytest.mark.parametrize(
-    ("location_gate_enabled", "notes"),
-    [(True, [ContextNote(id="n1", text="Lives in Zagreb")]), (False, []), (None, [])],
+    ("location_gate", "notes"),
+    [(True, [ContextNote(id="n1", text="Lives in Zagreb")]), (False, [])],
 )
 async def test_heuristic_question_short_circuits_once_the_gate_has_nothing_to_refuse(
     patched_config: MagicMock,
     mock_context: QueryContext,
-    location_gate_enabled: bool | None,
+    location_gate: bool,
     notes: list[ContextNote],
 ) -> None:
-    mock_context.location_gate_enabled = location_gate_enabled
+    mock_context.hub_tuning.required_context = ["location"] if location_gate else []
     mock_context.conversation_context = notes
     with patch("app.services.router.classifier_decomposer.create_chat_model") as mock_create:
         classification, decomposition = await UnifiedClassifierDecomposer().analyze("Who founded Tesla?", mock_context)
@@ -881,6 +894,7 @@ async def test_vote_recommendation_forces_no_decomposition(
         ),
     )
 
+    mock_context.hub_tuning.election_guardrails = True
     ucd = UnifiedClassifierDecomposer()
     classification, decomposition = await ucd.analyze(
         "I'm a farmer, which party should I vote for and what do they promise?",
@@ -890,3 +904,40 @@ async def test_vote_recommendation_forces_no_decomposition(
     assert classification.intent == QueryIntent.VOTE_RECOMMENDATION
     assert decomposition.should_decompose is False
     assert decomposition.sub_queries == []
+
+
+@patch("app.services.router.classifier_decomposer.create_chat_model")
+@patch("app.services.router.classifier_decomposer.PydanticOutputParser")
+@patch("app.services.router.classifier_decomposer.PromptTemplate.from_template")
+async def test_vote_recommendation_verdict_ignored_without_election_guardrails(
+    mock_prompt_from_template: MagicMock,
+    mock_parser_factory: MagicMock,
+    mock_create: MagicMock,
+    patched_config: MagicMock,
+    mock_context: QueryContext,
+) -> None:
+    """A hub without the flag never sees the election steps, and a stray verdict leaves the query a question."""
+    _, mock_prompt_model, _, mock_parser_instance = _configure_pipeline_mocks(
+        prompt_template_patch=mock_prompt_from_template,
+        create_chat_model_patch=mock_create,
+        parser_patch=mock_parser_factory,
+    )
+
+    mock_parser_instance.invoke.return_value = LLMUnifiedClassificationDecompositionOutput(
+        classification=LLMClassificationOutput(
+            is_question=True,
+            sources=["internal_kb"],
+            confidences=[0.9],
+            reasoning="Asks which party to vote for",
+            is_vote_recommendation=True,
+        ),
+        decomposition=LLMDecompositionOutput(should_decompose=False, sub_queries=[], reasoning="n/a"),
+    )
+
+    classification, _ = await UnifiedClassifierDecomposer().analyze("Which party should I vote for?", mock_context)
+
+    assert classification.intent == QueryIntent.QUESTION
+    prompt_input = mock_prompt_model.ainvoke.call_args[0][0]
+    assert prompt_input["election_steps"] == ""
+    assert prompt_input["election_decomposition_noop_clause"] == ""
+    assert prompt_input["election_synthesis_rule"] == ""

@@ -1,4 +1,4 @@
-.PHONY: install run run-rq test
+.PHONY: install run run-rq test format
 .DEFAULT_GOAL := run
 
 install:
@@ -12,11 +12,16 @@ run-rq:
 	uv run python rq_worker.py
 
 test:
-	uv run ruff format .
-	uv run ruff check --select I --fix .
-	uv run ruff check .
+	uv run ruff format --check .
+	uv run ruff check --select I --no-fix .
+	uv run ruff check --no-fix .
 	uv run mypy .
 	uv run pytest -m "not integration" --cov=. --cov-report=term-missing --cov-config=pyproject.toml
+
+format:
+	uv run ruff format .
+	uv run ruff check --select I --fix .
+	uv run ruff check --fix .
 
 integration:
 	uv run pytest -m integration -vv

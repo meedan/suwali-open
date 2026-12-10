@@ -9,7 +9,6 @@ import { ToastProvider } from '@hooks/useToast';
 import ContributionReviewProcessSettings from './ContributionReviewProcessSettings';
 
 const baseHub = buildHub({
-  invite_code: 'ABCDEF',
   contribution_code: '#contrib1234',
   active_external_users_count: 3,
   max_documents_for_plan: 10,

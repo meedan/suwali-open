@@ -82,6 +82,22 @@ class Rack::Attack
     end
   end
 
+  # Throttle invitation lookups and acceptances by real IP: 30 per 5 minutes.
+  throttle("invitations/ip", limit: 30, period: 5.minutes) do |req|
+    real_ip(req) if %w[/api/invitations/lookup /api/invitations/accept].include?(route_path(req)) && req.post?
+  end
+
+  # Throttle sending invitations (new and resent) by signed-in user: 50 per hour.
+  # Each one emails an address the admin typed. Keyed by the token's user, not the token, which a new login replaces.
+  throttle("invitations/send/user", limit: 50, period: 1.hour) do |req|
+    next unless req.post? && route_path(req).match?(%r{\A/api/hubs/[^/]+/invitations(/[^/]+/resend)?\z})
+
+    token = req.get_header("HTTP_AUTHORIZATION")&.split(" ")&.last
+    Warden::JWTAuth::TokenDecoder.new.call(token)["sub"] if token
+  rescue JWT::DecodeError
+    nil
+  end
+
   # Throttle admin export endpoints by Bearer token: 10 per 5 minutes.
   # Exports run expensive aggregates across all hubs — keep rate low.
   throttle("admin/exports/token", limit: 10, period: 5.minutes) do |req|
@@ -128,6 +144,13 @@ class Rack::Attack
   throttle("api/sources/verify_ownership", limit: 20, period: 10.minutes) do |req|
     token = req.get_header("HTTP_AUTHORIZATION")&.split(" ")&.last
     token if route_path(req) == "/api/sources/verify_ownership" && req.post?
+  end
+
+  # Throttle hub tuning previews by Bearer token: 20 per 10 minutes.
+  # Each one runs a full chat answer in the Knowledge Service while holding a request open.
+  throttle("api/hubs/tuning-preview", limit: 20, period: 10.minutes) do |req|
+    token = req.get_header("HTTP_AUTHORIZATION")&.split(" ")&.last
+    token if req.post? && route_path(req).match?(%r{\A/api/hubs/[^/]+/tuning-preview\z})
   end
 
   # Throttle password-change attempts by Bearer token: 20 per 15 minutes.

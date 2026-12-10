@@ -10,7 +10,6 @@ import EmptyState from '@ui-components/layout/EmptyState';
 import HubFilterControls from './HubFilterControls';
 import HubTableRow from './HubTableRow';
 import adminStyles from './PlatformAdmin.module.css';
-import StatusLegend from './StatusLegend';
 
 interface HubsSectionProps {
   hubs: AdminHub[] | undefined;
@@ -61,17 +60,7 @@ const HubsSection = ({ hubs }: HubsSectionProps) => {
   }, [hubs, hubStatusFilter, hubPlanFilter, hubSearch]);
 
   return (
-    <section id="hubs">
-      <hgroup className={adminStyles.adminSectionHeaderGroup}>
-        <FormattedMessage
-          id="admin.hubsTitle"
-          defaultMessage="Active hubs ({count})"
-          description="Title for the active hubs table section"
-          tagName="h2"
-          values={{ count: hubs?.length ?? 0 }}
-        />
-        <StatusLegend />
-      </hgroup>
+    <section>
       <HubFilterControls
         hubsCount={hubs?.length ?? 0}
         hubStatusFilter={hubStatusFilter}

@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import boto3
 import httpx
@@ -13,57 +13,97 @@ from langchain_openai import ChatOpenAI
 from loguru import logger
 from openai import APIConnectionError, APITimeoutError, BadRequestError
 
+from app.core.context import current_hub_id, hub_id_context
 from app.core.llm_config import (
+    DEFAULT_OPENAI_REASONING_EFFORT,
     LLMConfig,
     LLMProfile,
     _llm_logging_handler,
     _openai_http_async_client,
     _PerLoopTransport,
     create_chat_model,
+    current_llm_config,
+    is_openai_reasoning_model,
+    load_llm_config,
+    openai_sampling_params,
     resolve_provider,
     resolved_openai_reasoning_effort,
 )
+from app.services import language
+from app.services.config_service import HubSettings
+from tests.conftest import make_hub_config, make_llm_config
 
 
 class TestResolveProvider:
-    @patch("app.core.config.Config")
-    def test_uses_profile_provider_when_set(self, mock_config_class: MagicMock) -> None:
-        profile = LLMProfile(provider="BEDROCK")
-        assert resolve_provider(profile) == "BEDROCK"
+    def test_uses_profile_provider_when_set(self) -> None:
+        assert resolve_provider(LLMProfile(provider="BEDROCK"), make_llm_config(llm_provider="OPENAI")) == "BEDROCK"
 
-    @patch("app.core.config.Config")
-    def test_falls_back_to_global_config(self, mock_config_class: MagicMock) -> None:
-        mock_config_class.return_value.llm_provider = "BEDROCK"
-        profile = LLMProfile()
-        assert resolve_provider(profile) == "BEDROCK"
+    def test_falls_back_to_hub_llm_provider(self) -> None:
+        assert resolve_provider(LLMProfile(), make_llm_config(llm_provider="BEDROCK")) == "BEDROCK"
 
-    @patch("app.core.config.Config")
-    def test_defaults_to_openai(self, mock_config_class: MagicMock) -> None:
-        mock_config_class.return_value.llm_provider = "OPENAI"
-        profile = LLMProfile()
-        assert resolve_provider(profile) == "OPENAI"
+    def test_defaults_to_openai(self) -> None:
+        assert resolve_provider(LLMProfile(), make_llm_config()) == "OPENAI"
 
-    @patch("app.core.config.Config")
-    def test_normalizes_to_uppercase(self, mock_config_class: MagicMock) -> None:
-        profile = LLMProfile(provider="bedrock")
-        assert resolve_provider(profile) == "BEDROCK"
+    def test_normalizes_to_uppercase(self) -> None:
+        assert resolve_provider(LLMProfile(provider="bedrock"), make_llm_config()) == "BEDROCK"
+        assert resolve_provider(LLMProfile(), make_llm_config(llm_provider="bedrock")) == "BEDROCK"
+
+
+class TestIsOpenAIReasoningModel:
+    @pytest.mark.parametrize("model", ["gpt-5", "gpt-5-mini", "GPT-5-nano", "gpt-6-luna", "o1", "o3-mini", "o4-mini"])
+    def test_reasoning_models(self, model: str) -> None:
+        assert is_openai_reasoning_model(model)
+
+    @pytest.mark.parametrize("model", ["gpt-4o-mini", "gpt-4.1-mini", "gpt-5-chat-latest", "omni-moderation-latest"])
+    def test_classic_models(self, model: str) -> None:
+        assert not is_openai_reasoning_model(model)
 
 
 class TestResolvedOpenAIReasoningEffort:
     def test_profile_overrides_global(self) -> None:
         profile = LLMProfile(reasoning_effort="high")
-        config = LLMConfig(openai_reasoning_effort="low")
+        config = make_llm_config(openai_model="gpt-5-mini", openai_reasoning_effort="low")
         assert resolved_openai_reasoning_effort(profile, config) == "high"
 
     def test_falls_back_to_global(self) -> None:
         profile = LLMProfile()
-        config = LLMConfig(openai_reasoning_effort="low")
-        assert resolved_openai_reasoning_effort(profile, config) == "low"
+        config = make_llm_config(openai_model="gpt-5-mini", openai_reasoning_effort="minimal")
+        assert resolved_openai_reasoning_effort(profile, config) == "minimal"
 
-    def test_none_when_unset(self) -> None:
-        profile = LLMProfile()
-        config = LLMConfig()
-        assert resolved_openai_reasoning_effort(profile, config) is None
+    def test_defaults_for_reasoning_model_when_unset(self) -> None:
+        config = make_llm_config(openai_model="gpt-5-mini")
+        assert resolved_openai_reasoning_effort(LLMProfile(), config) == DEFAULT_OPENAI_REASONING_EFFORT
+
+    def test_profile_model_decides(self) -> None:
+        config = make_llm_config(openai_model="gpt-4o-mini")
+        assert resolved_openai_reasoning_effort(LLMProfile(model="gpt-5-nano"), config) == "low"
+
+    def test_none_for_classic_model_even_when_set(self) -> None:
+        # a hub-wide effort must not reach gpt-4.x tasks, which reject it
+        config = make_llm_config(openai_model="gpt-5-mini", openai_reasoning_effort="low")
+        assert (
+            resolved_openai_reasoning_effort(LLMProfile(model="gpt-4.1-mini", reasoning_effort="low"), config) is None
+        )
+
+
+class TestOpenAISamplingParams:
+    def test_classic_model_sends_temperature_only(self) -> None:
+        config = make_llm_config(openai_model="gpt-4o-mini", openai_reasoning_effort="low")
+        assert openai_sampling_params(LLMProfile(temperature=0.3), config) == {"temperature": 0.3}
+
+    def test_reasoning_model_sends_effort_only(self) -> None:
+        config = make_llm_config(openai_model="gpt-6-luna")
+        assert openai_sampling_params(LLMProfile(temperature=0.3), config) == {"reasoning_effort": "low"}
+
+    def test_effort_none_keeps_temperature(self) -> None:
+        # luna's none tier is the one effort value that still takes a temperature
+        config = make_llm_config(openai_model="gpt-6-luna")
+        profile = LLMProfile(temperature=0.3, reasoning_effort="none")
+        assert openai_sampling_params(profile, config) == {"reasoning_effort": "none", "temperature": 0.3}
+
+    def test_temperature_defaults_to_zero(self) -> None:
+        config = make_llm_config(openai_model="gpt-4o-mini")
+        assert openai_sampling_params(LLMProfile(), config) == {"temperature": 0.0}
 
 
 class TestPerLoopTransport:
@@ -116,7 +156,7 @@ class TestCreateChatModel:
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_returns_openai_model(self, mock_resolve: MagicMock) -> None:
         profile = LLMProfile(temperature=0.5, max_tokens=100)
-        config = LLMConfig(openai_model="gpt-4o-mini", max_tokens=3000, llm_bedrock_fallback=False)
+        config = make_llm_config(openai_model="gpt-4o-mini", max_tokens=3000, llm_bedrock_fallback=False)
 
         model = create_chat_model(profile, config)
 
@@ -139,7 +179,7 @@ class TestCreateChatModel:
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_openai_passes_reasoning_effort_from_profile(self, mock_resolve: MagicMock) -> None:
         profile = LLMProfile(reasoning_effort="low")
-        config = LLMConfig(openai_model="gpt-5-mini", max_tokens=3000, llm_bedrock_fallback=False)
+        config = make_llm_config(openai_model="gpt-5-mini", max_tokens=3000, llm_bedrock_fallback=False)
 
         model = create_chat_model(profile, config)
 
@@ -149,7 +189,7 @@ class TestCreateChatModel:
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_openai_passes_reasoning_effort_from_global_default(self, mock_resolve: MagicMock) -> None:
         profile = LLMProfile()
-        config = LLMConfig(
+        config = make_llm_config(
             openai_model="gpt-5-mini",
             max_tokens=3000,
             openai_reasoning_effort="minimal",
@@ -161,6 +201,27 @@ class TestCreateChatModel:
         assert isinstance(model, ChatOpenAI)
         assert model.reasoning_effort == "minimal"
 
+    @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
+    def test_openai_reasoning_effort_drops_temperature(self, mock_resolve: MagicMock) -> None:
+        # reasoning models reject any temperature but the default
+        profile = LLMProfile(temperature=0.0, reasoning_effort="low")
+        config = make_llm_config(openai_model="gpt-6-luna", llm_bedrock_fallback=False)
+
+        model = create_chat_model(profile, config)
+
+        assert isinstance(model, ChatOpenAI)
+        assert model.temperature is None
+
+    @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
+    def test_openai_reasoning_effort_none_keeps_temperature(self, mock_resolve: MagicMock) -> None:
+        profile = LLMProfile(temperature=0.0, reasoning_effort="none")
+        config = make_llm_config(openai_model="gpt-6-luna", llm_bedrock_fallback=False)
+
+        model = create_chat_model(profile, config)
+
+        assert isinstance(model, ChatOpenAI)
+        assert model.temperature == 0.0
+
     @patch("app.core.llm_config.ChatBedrock")
     @patch("app.core.llm_config.get_bedrock_client")
     @patch("app.core.llm_config.resolve_provider", return_value="BEDROCK")
@@ -168,7 +229,7 @@ class TestCreateChatModel:
         self, mock_resolve: MagicMock, mock_client: MagicMock, mock_chat_bedrock: MagicMock
     ) -> None:
         profile = LLMProfile(temperature=0.3)
-        config = LLMConfig(bedrock_model="eu.amazon.nova-micro-v1:0", max_tokens=2000)
+        config = make_llm_config(bedrock_model="eu.amazon.nova-micro-v1:0", max_tokens=2000)
 
         create_chat_model(profile, config)
 
@@ -183,7 +244,7 @@ class TestCreateChatModel:
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_profile_model_overrides_default(self, mock_resolve: MagicMock) -> None:
         profile = LLMProfile(model="gpt-4o")
-        config = LLMConfig(openai_model="gpt-4o-mini", max_tokens=3000, llm_bedrock_fallback=False)
+        config = make_llm_config(openai_model="gpt-4o-mini", max_tokens=3000, llm_bedrock_fallback=False)
 
         model = create_chat_model(profile, config)
 
@@ -197,7 +258,7 @@ class TestCreateChatModel:
         self, mock_resolve: MagicMock, mock_client: MagicMock, mock_chat_bedrock: MagicMock
     ) -> None:
         profile = LLMProfile(model="eu.amazon.nova-lite-v1:0")
-        config = LLMConfig(bedrock_model="eu.amazon.nova-micro-v1:0", max_tokens=3000)
+        config = make_llm_config(bedrock_model="eu.amazon.nova-micro-v1:0", max_tokens=3000)
 
         create_chat_model(profile, config)
 
@@ -212,7 +273,7 @@ class TestCreateChatModel:
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_temperature_defaults_to_zero(self, mock_resolve: MagicMock) -> None:
         profile = LLMProfile()
-        config = LLMConfig(openai_model="gpt-4o-mini", max_tokens=3000, llm_bedrock_fallback=False)
+        config = make_llm_config(openai_model="gpt-4o-mini", max_tokens=3000, llm_bedrock_fallback=False)
 
         model = create_chat_model(profile, config)
 
@@ -226,7 +287,7 @@ class TestCreateChatModel:
         self, mock_resolve: MagicMock, mock_client: MagicMock, mock_chat_bedrock: MagicMock
     ) -> None:
         profile = LLMProfile(model="google.gemma-3-27b-it")
-        config = LLMConfig(bedrock_model="eu.amazon.nova-micro-v1:0", max_tokens=3000)
+        config = make_llm_config(bedrock_model="eu.amazon.nova-micro-v1:0", max_tokens=3000)
 
         create_chat_model(profile, config)
 
@@ -245,7 +306,7 @@ class TestCreateChatModel:
         self, mock_resolve: MagicMock, mock_client: MagicMock, mock_chat_bedrock: MagicMock
     ) -> None:
         profile = LLMProfile(model="eu.google.gemma-3-27b-it")
-        config = LLMConfig(bedrock_model="eu.amazon.nova-micro-v1:0", max_tokens=3000)
+        config = make_llm_config(bedrock_model="eu.amazon.nova-micro-v1:0", max_tokens=3000)
 
         create_chat_model(profile, config)
 
@@ -260,7 +321,7 @@ class TestCreateChatModel:
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_openai_uses_default_interactive_timeout(self, mock_resolve: MagicMock) -> None:
         profile = LLMProfile()
-        config = LLMConfig(llm_timeout_seconds=60.0, llm_bedrock_fallback=False)
+        config = make_llm_config(llm_timeout_seconds=60.0, llm_bedrock_fallback=False)
 
         model = create_chat_model(profile, config)
 
@@ -270,7 +331,9 @@ class TestCreateChatModel:
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_openai_honors_explicit_timeout_override(self, mock_resolve: MagicMock) -> None:
         profile = LLMProfile()
-        config = LLMConfig(llm_timeout_seconds=60.0, llm_ingestion_timeout_seconds=180.0, llm_bedrock_fallback=False)
+        config = make_llm_config(
+            llm_timeout_seconds=60.0, llm_ingestion_timeout_seconds=180.0, llm_bedrock_fallback=False
+        )
 
         model = create_chat_model(profile, config, timeout_seconds=config.llm_ingestion_timeout_seconds)
 
@@ -279,7 +342,7 @@ class TestCreateChatModel:
 
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_openai_router_tier_timeout_and_retries(self, mock_resolve: MagicMock) -> None:
-        config = LLMConfig(llm_bedrock_fallback=False)
+        config = make_llm_config(llm_bedrock_fallback=False)
 
         model = create_chat_model(
             config.llm_classifier_decomposer,
@@ -294,7 +357,7 @@ class TestCreateChatModel:
 
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_openai_default_retries_unchanged_without_override(self, mock_resolve: MagicMock) -> None:
-        model = create_chat_model(LLMProfile(), LLMConfig(llm_bedrock_fallback=False))
+        model = create_chat_model(LLMProfile(), make_llm_config(llm_bedrock_fallback=False))
 
         assert isinstance(model, ChatOpenAI)
         assert model.max_retries is None
@@ -306,7 +369,7 @@ class TestCreateChatModel:
         self, mock_resolve: MagicMock, mock_client: MagicMock, mock_chat_bedrock: MagicMock
     ) -> None:
         profile = LLMProfile()
-        config = LLMConfig(llm_timeout_seconds=60.0)
+        config = make_llm_config(llm_timeout_seconds=60.0)
 
         create_chat_model(profile, config)
 
@@ -319,7 +382,7 @@ class TestCreateChatModel:
         self, mock_resolve: MagicMock, mock_client: MagicMock, mock_chat_bedrock: MagicMock
     ) -> None:
         profile = LLMProfile()
-        config = LLMConfig(llm_ingestion_timeout_seconds=180.0)
+        config = make_llm_config(llm_ingestion_timeout_seconds=180.0)
 
         create_chat_model(profile, config, timeout_seconds=config.llm_ingestion_timeout_seconds)
 
@@ -337,7 +400,7 @@ class TestBedrockFallback:
             "bedrock-runtime", region_name="eu-west-1", aws_access_key_id="test", aws_secret_access_key="test"
         )
         profile = LLMProfile(temperature=0.5)
-        config = LLMConfig(llm_bedrock_fallback=True, bedrock_model="eu.amazon.nova-micro-v1:0", max_tokens=3000)
+        config = make_llm_config(llm_bedrock_fallback=True, bedrock_model="eu.amazon.nova-micro-v1:0", max_tokens=3000)
 
         model = create_chat_model(profile, config)
 
@@ -354,13 +417,13 @@ class TestBedrockFallback:
 
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_no_fallback_when_disabled(self, mock_resolve: MagicMock) -> None:
-        model = create_chat_model(LLMProfile(), LLMConfig(llm_bedrock_fallback=False))
+        model = create_chat_model(LLMProfile(), make_llm_config(llm_bedrock_fallback=False))
 
         assert isinstance(model, ChatOpenAI)
 
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_call_site_opt_out_skips_fallback(self, mock_resolve: MagicMock) -> None:
-        model = create_chat_model(LLMProfile(), LLMConfig(llm_bedrock_fallback=True), bedrock_fallback=False)
+        model = create_chat_model(LLMProfile(), make_llm_config(llm_bedrock_fallback=True), bedrock_fallback=False)
 
         assert isinstance(model, ChatOpenAI)
 
@@ -373,7 +436,7 @@ class TestBedrockFallback:
             mock_client.return_value = boto3.client(
                 "bedrock-runtime", region_name="eu-west-1", aws_access_key_id="test", aws_secret_access_key="test"
             )
-            model = create_chat_model(LLMProfile(), LLMConfig(llm_bedrock_fallback=True))
+            model = create_chat_model(LLMProfile(), make_llm_config(llm_bedrock_fallback=True))
         assert isinstance(model, RunnableWithFallbacks)
         return model
 
@@ -416,6 +479,34 @@ class TestBedrockFallback:
     def test_bedrock_provider_never_wrapped(
         self, mock_resolve: MagicMock, mock_client: MagicMock, mock_chat_bedrock: MagicMock
     ) -> None:
-        create_chat_model(LLMProfile(), LLMConfig(llm_bedrock_fallback=True))
+        create_chat_model(LLMProfile(), make_llm_config(llm_bedrock_fallback=True))
 
         mock_chat_bedrock.assert_called_once()
+
+
+class TestLoadLLMConfig:
+    def test_takes_the_llm_part_of_the_hub_settings(self) -> None:
+        loaded = HubSettings(hub=make_hub_config(), llm=make_llm_config(openai_model="from-s3"))
+        with patch("app.services.config_service.hub_settings", return_value=loaded) as hub_settings:
+            assert load_llm_config(5) is loaded.llm
+
+        hub_settings.assert_called_once_with(5)
+
+    def test_current_llm_config_uses_the_hub_in_context(self) -> None:
+        with patch("app.core.llm_config.load_llm_config") as load:
+            with hub_id_context(7):
+                current_llm_config()
+            current_llm_config()
+
+        assert load.call_args_list == [call(7), call(None)]
+
+    def test_hub_context_reaches_language_helpers_run_from_async_code(self) -> None:
+        async def hub_in_helper() -> object:
+            return current_hub_id.get()
+
+        async def caller() -> object:
+            with hub_id_context(9):
+                # an event loop is running, so _run_sync hops to a pool thread
+                return language._run_sync(hub_in_helper())
+
+        assert asyncio.run(caller()) == 9

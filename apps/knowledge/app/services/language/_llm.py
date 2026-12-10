@@ -8,7 +8,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.core.circuit import LLMCircuitBreaker
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import LLMConfig, create_chat_model, current_llm_config
 from app.core.llm_retry import ainvoke_with_output_retry
 from app.core.output_parsing import strict_format_instructions
 
@@ -135,7 +135,7 @@ async def rewrite_standalone(text: str, instructions: str, llm_config: LLMConfig
     Text that talked a model into a behavior must not get to argue its own correction.
     Shared by the language gate and the directive gate so the contract cannot drift.
     """
-    config = llm_config or LLMConfig()
+    config = llm_config or current_llm_config()
     try:
         model = create_chat_model(config.llm_error_handler, config)
         response = await model.ainvoke([("system", instructions), ("user", text)])
@@ -164,7 +164,7 @@ async def detect_language_llm(
     Returns (lang, confidence) or None.
     """
     try:
-        lang = await _classify(text, context, llm_config or LLMConfig())
+        lang = await _classify(text, context, llm_config or current_llm_config())
     except Exception as e:
         logger.opt(exception=sys.exc_info()).error(f"LLM language detection failed: {e}")
         return None

@@ -78,11 +78,6 @@ describe('MessageReportsExport', () => {
     expect(fetchAdminMessageReports).toHaveBeenCalledWith({ hubId: undefined, page: 1 });
   });
 
-  it('links back to the admin dashboard', () => {
-    renderPage();
-    expect(screen.getByRole('link', { name: 'Admin dashboard' })).toHaveAttribute('href', '/platform-admin');
-  });
-
   it('lists reported messages in a table', async () => {
     renderPage();
     expect(await screen.findByText('The deadline is Friday.')).toBeInTheDocument();

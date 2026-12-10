@@ -7,14 +7,6 @@ class HubLifecycleService
   # be correctly excluded here rather than silently miscounted.
   FREE_PLAN_LABELS = %w[free free_unrestricted].freeze
 
-  def total_hub_count
-    all_known_hub_ids.size
-  end
-
-  def churned_hub_count
-    churned_rows.size
-  end
-
   def churned_hubs
     rows = churned_rows.sort_by { |row| row[:deleted_at] }.reverse
     names = organization_names_for(rows)
@@ -37,24 +29,6 @@ class HubLifecycleService
 
   def churned_rows
     deleted_rows.select { |row| FREE_PLAN_LABELS.include?(row[:plan]) }
-  end
-
-  # Every hub ever known to exist: created_hub_ids covers the normal case, live_hub_ids backstops a
-  # pre-audit-era hub that's still around (no INSERT row to find), and deleted_rows' hub_ids
-  # backstops a pre-audit-era hub that was deleted after the audit system went live (a DELETE row
-  # with no matching INSERT row).
-  def all_known_hub_ids
-    (created_hub_ids | live_hub_ids | deleted_rows.map { |row| row[:hub_id] }).uniq
-  end
-
-  def created_hub_ids
-    ActiveRecord::Base.connection.execute(
-      "SELECT DISTINCT (new_data->>'id')::bigint AS hub_id FROM audit.hubs_log WHERE operation = 'INSERT'"
-    ).map { |row| row["hub_id"].to_i }
-  end
-
-  def live_hub_ids
-    Hub.pluck(:id)
   end
 
   # old_data holds the row's final state at the moment of deletion — the column is a plain integer

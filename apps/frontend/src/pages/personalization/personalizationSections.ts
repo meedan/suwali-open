@@ -6,13 +6,17 @@ import { getPersonalizationIcon } from '@helpers/source';
 
 import { hubHasFeature } from '@components/FeatureFlag';
 
-export type PersonalizationSectionId = 'chatbotName' | 'roleDescription' | 'responseStyle' | 'availableLanguages' | 'externalResource';
+export type PersonalizationSectionId = 'chatbotName' | 'roleDescription' | 'responseStyle' | 'answerLength' | 'availableLanguages' | 'recentContent' | 'externalResource';
+
+export type PersonalizationGroup = 'identity' | 'content' | 'resources';
+
+export const PERSONALIZATION_GROUPS: PersonalizationGroup[] = ['identity', 'content', 'resources'];
 
 export type PersonalizationSection = {
   id: PersonalizationSectionId;
   // What the section is called in a URL
   slug: string;
-  group: 'identity' | 'behavior' | 'resources';
+  group: PersonalizationGroup;
   // The icon that stands for the section
   icon: string;
   label: MessageDescriptor;
@@ -70,6 +74,16 @@ export const personalizationMessages = defineMessages({
     defaultMessage: 'Available languages <small>{icon} added!</small>',
     description: 'Label for available languages after it’s been already configured',
   },
+  answerLength: {
+    id: 'global.answerLength',
+    defaultMessage: 'Answer length',
+    description: 'Title of the setting for how long the chatbot’s answers are',
+  },
+  recentContent: {
+    id: 'global.recentContent',
+    defaultMessage: 'Recent content',
+    description: 'Title of the setting for whether the chatbot favors recently published content when it answers',
+  },
   resource: {
     id: 'global.resource',
     defaultMessage: 'Resource',
@@ -85,14 +99,14 @@ export const personalizationMessages = defineMessages({
 // The headings the settings are grouped under, in the sidebar and on the overview
 export const personalizationGroupMessages = defineMessages({
   identity: {
-    id: 'global.personalizationGroupIdentity',
-    defaultMessage: 'Identity',
-    description: 'Heading in the personalization sidebar for who the chatbot is, such as its name and role',
+    id: 'global.personalizationGroupIdentityBehavior',
+    defaultMessage: 'Identity and behavior',
+    description: 'Heading in the personalization sidebar for who the chatbot is and how it behaves, such as its name, role, and tone',
   },
-  behavior: {
-    id: 'global.personalizationGroupBehavior',
-    defaultMessage: 'Behavior',
-    description: 'Heading in the personalization sidebar for how the chatbot responds, such as its tone and languages',
+  content: {
+    id: 'global.personalizationGroupContent',
+    defaultMessage: 'Content',
+    description: 'Heading in the personalization sidebar for what the chatbot answers with, such as the languages it responds in and whether it prefers recent documents',
   },
   resources: {
     id: 'global.resources',
@@ -127,7 +141,7 @@ export const personalizationSections: PersonalizationSection[] = [
   {
     id: 'responseStyle',
     slug: 'tone',
-    group: 'behavior',
+    group: 'identity',
     icon: getPersonalizationIcon('tone'),
     label: personalizationMessages.responseStyle,
     addedLabel: personalizationMessages.responseStyleAdded,
@@ -137,9 +151,19 @@ export const personalizationSections: PersonalizationSection[] = [
     hasValue: hub => Boolean(hub?.bot_attributes?.tone),
   },
   {
+    id: 'answerLength',
+    slug: 'answer-length',
+    group: 'identity',
+    icon: 'text_align_left',
+    label: personalizationMessages.answerLength,
+    action: 'UPDATE_HUB',
+    // Unset, the chatbot gives long answers, so the section counts as set up either way
+    isConfigured: () => true,
+  },
+  {
     id: 'availableLanguages',
     slug: 'languages',
-    group: 'behavior',
+    group: 'content',
     icon: getPersonalizationIcon('languages'),
     label: personalizationMessages.availableLanguages,
     addedLabel: personalizationMessages.availableLanguagesAdded,
@@ -147,6 +171,17 @@ export const personalizationSections: PersonalizationSection[] = [
     // Without a choice the chatbot responds in all languages, so the section counts as set up either way
     isConfigured: () => true,
     hasValue: hub => Boolean(hub?.bot_attributes?.default_language || hub?.bot_attributes?.supported_languages),
+  },
+  {
+    id: 'recentContent',
+    slug: 'recent-content',
+    group: 'content',
+    icon: 'countdown',
+    label: personalizationMessages.recentContent,
+    action: 'UPDATE_HUB',
+    flag: 'RECENT_CONTENT_TUNING',
+    // Unset, the chatbot weighs all content equally, so the section counts as set up either way
+    isConfigured: () => true,
   },
   {
     id: 'externalResource',

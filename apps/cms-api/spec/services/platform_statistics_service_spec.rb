@@ -311,7 +311,7 @@ RSpec.describe PlatformStatisticsService, type: :service do
   describe "#global_counts" do
     it "returns counts for all expected keys" do
       result = service.global_counts
-      expect(result.keys).to match_array(%i[hubs sources conversations users external_users documents messages])
+      expect(result.keys).to match_array(%i[hubs sources conversations end_user_conversations internal_conversations users external_users documents messages end_user_messages chatbot_messages internal_messages])
     end
 
     it "reflects the current record counts" do
@@ -323,6 +323,24 @@ RSpec.describe PlatformStatisticsService, type: :service do
       expect(result[:hubs]).to eq(Hub.count)
       expect(result[:sources]).to eq(Source.count)
       expect(result[:documents]).to eq(Document.count)
+    end
+
+    it "splits conversations into those with end-users and internal ones" do
+      create(:conversation)
+      create(:conversation, :external)
+
+      result = service.global_counts
+      expect(result).to include(conversations: 2, end_user_conversations: 1, internal_conversations: 1)
+    end
+
+    it "splits messages into those from end-users, from the chatbot to end-users, and internal ones" do
+      external = create(:conversation, :external)
+      create(:message, :incoming, conversation: external, external_id: "a")
+      create(:message, :outgoing, conversation: external)
+      create(:message, :incoming, conversation: create(:conversation))
+
+      result = service.global_counts
+      expect(result).to include(messages: 3, end_user_messages: 1, chatbot_messages: 1, internal_messages: 1)
     end
   end
 end

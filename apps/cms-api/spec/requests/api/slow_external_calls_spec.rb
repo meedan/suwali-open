@@ -31,6 +31,15 @@ RSpec.describe "Slow external calls during a request", type: :request do
     expect(response).to have_http_status(:ok)
   end
 
+  it "previews a tuning answer when the Knowledge Service outlasts Postgres' idle-in-transaction timeout" do
+    hub, headers = member_of_new_hub
+    allow(KnowledgeService).to receive(:chat_preview) { outlast_idle_in_transaction_timeout({"answer" => "An answer."}) }
+
+    post "/api/hubs/#{hub.id}/tuning-preview", params: {question: "What happened today?"}, headers: headers, as: :json
+
+    expect(response).to have_http_status(:ok)
+  end
+
   it "previews a source when the fetch outlasts Postgres' idle-in-transaction timeout" do
     hub, headers = member_of_new_hub
     ingestor = instance_double(SourceIngestors::Website)

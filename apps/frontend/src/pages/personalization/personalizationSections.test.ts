@@ -16,8 +16,10 @@ describe('personalizationSections', () => {
     expect(personalizationSections.map(({ slug, group }) => `${group}/${slug}`)).toEqual([
       'identity/name',
       'identity/role',
-      'behavior/tone',
-      'behavior/languages',
+      'identity/tone',
+      'identity/answer-length',
+      'content/languages',
+      'content/recent-content',
       'resources/resources',
     ]);
   });
@@ -35,6 +37,8 @@ describe('personalizationSections', () => {
     expect(configured('availableLanguages', hub({ bot_attributes: { supported_languages: ['en'] } }))).toBe(true);
     // All languages are used until some are chosen, so it counts as set up either way
     expect(configured('availableLanguages', hub())).toBe(true);
+    // Long answers are used until another length is chosen, so it counts as set up either way
+    expect(configured('answerLength', hub())).toBe(true);
     expect(configured('externalResource')).toBeUndefined();
   });
 
@@ -58,7 +62,8 @@ describe('personalizationSections', () => {
 
   describe('availablePersonalizationSections', () => {
     it('has every section that needs no feature flag', () => {
-      expect(availablePersonalizationSections(hub()).map(({ id }) => id)).toEqual(personalizationSections.map(({ id }) => id));
+      expect(availablePersonalizationSections(hub()).map(({ id }) => id))
+        .toEqual(personalizationSections.filter(({ flag }) => !flag).map(({ id }) => id));
     });
 
     it('holds back a section until the hub has its feature flag', () => {

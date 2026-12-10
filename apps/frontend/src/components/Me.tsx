@@ -3,8 +3,6 @@ import { VisuallyHidden } from 'radix-ui';
 import { defineMessages, FormattedMessage, useIntl } from 'react-intl';
 import { useQuery } from '@tanstack/react-query';
 
-import { getUserFallback } from '@helpers/user';
-
 import { fetchMe } from '@services/ProfileService';
 
 import Avatar from '@ui-components/layout/Avatar';
@@ -59,10 +57,11 @@ const Me = ({
             aria-label={intl.formatMessage(messages.userSettingsTooltip)}
           >
             <Avatar
+              size="medium"
+              stroke
               picture={user?.profile_picture_url}
               name={user?.name}
-              fallback={getUserFallback(user?.name, user?.email)}
-              className={styles.meAvatar}
+              email={user?.email}
             />
           </div>
         </Tooltip>

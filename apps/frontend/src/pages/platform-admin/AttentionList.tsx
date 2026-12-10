@@ -18,6 +18,7 @@ import DeleteUserModal from './DeleteUserModal';
 import adminStyles from './PlatformAdmin.module.css';
 
 interface AttentionListProps {
+  id: string;
   iconId: string;
   iconClassName?: string;
   title: ReactNode;
@@ -27,16 +28,16 @@ interface AttentionListProps {
   deleteAction?: { invalidateQueryKey: string[] };
 }
 
-const AttentionList = ({ iconId, iconClassName, title, description, users, showHub, deleteAction }: AttentionListProps) => {
+const AttentionList = ({ id, iconId, iconClassName, title, description, users, showHub, deleteAction }: AttentionListProps) => {
   const showRequested = users?.some((u) => u.requested_at !== null) ?? false;
   const [deletingUser, setDeletingUser] = useState<AttentionUser | null>(null);
 
   return (
-    <div className={styles.attentionList}>
-      <h3>
+    <section id={id} className={styles.attentionList}>
+      <h2>
         <Icon aria-hidden className={iconClassName} id={iconId} />
         {title}
-      </h3>
+      </h2>
       <p>{description}</p>
       {!users || users.length === 0 ? (
         <EmptyState
@@ -114,7 +115,7 @@ const AttentionList = ({ iconId, iconClassName, title, description, users, showH
             <tbody>
               {users.map((user) => (
                 <tr key={`${user.email}-${user.hub_name ?? 'none'}`}>
-                  <td>{user.email}</td>
+                  <td><Link to={`/platform-admin/users/${user.id}`}>{user.email}</Link></td>
                   {showHub && (
                     <td>
                       {user.hub_id
@@ -169,7 +170,7 @@ const AttentionList = ({ iconId, iconClassName, title, description, users, showH
           onOpenChange={(open) => { if (!open) setDeletingUser(null); }}
         />
       )}
-    </div>
+    </section>
   );
 };
 

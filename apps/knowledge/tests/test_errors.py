@@ -28,7 +28,7 @@ def _no_message_language_detected(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_resources_appended_when_llm_omits_them(mock_llm_config: MagicMock, mock_create: MagicMock) -> None:
     """LLM responds but doesn't mention the resources — safety net appends them."""
     mock_model = MagicMock(spec=Runnable)
@@ -47,7 +47,7 @@ def test_resources_appended_when_llm_omits_them(mock_llm_config: MagicMock, mock
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_resources_not_duplicated_when_llm_includes_them(mock_llm_config: MagicMock, mock_create: MagicMock) -> None:
     """LLM includes the resources — no duplication."""
     mock_model = MagicMock(spec=Runnable)
@@ -63,7 +63,7 @@ def test_resources_not_duplicated_when_llm_includes_them(mock_llm_config: MagicM
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_normalized_title_still_counts_as_present(mock_llm_config: MagicMock, mock_create: MagicMock) -> None:
     """A title the directive gate rewrote into normal case is not appended a second time.
 
@@ -149,7 +149,7 @@ def test_description_contacts_stripped_unless_they_match_a_title() -> None:
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_error_message_drops_contacts_taken_from_a_description(
     mock_llm_config: MagicMock, mock_create: MagicMock
 ) -> None:
@@ -172,7 +172,7 @@ def test_error_message_drops_contacts_taken_from_a_description(
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_resources_appended_on_llm_failure(mock_llm_config: MagicMock, mock_create: MagicMock) -> None:
     """LLM raises an exception — fallback message still includes resources."""
     mock_create.side_effect = Exception("LLM unavailable")
@@ -192,7 +192,7 @@ def test_resources_appended_on_llm_failure(mock_llm_config: MagicMock, mock_crea
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_partial_resources_appended(mock_llm_config: MagicMock, mock_create: MagicMock) -> None:
     """LLM includes one resource but omits another — only the missing one is appended."""
     mock_model = MagicMock(spec=Runnable)
@@ -217,7 +217,7 @@ def test_partial_resources_appended(mock_llm_config: MagicMock, mock_create: Mag
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_error_resources_appended_on_search_error(mock_llm_config: MagicMock, mock_create: MagicMock) -> None:
     """SEARCH_ERROR with resources — LLM omits them, safety net appends."""
     mock_model = MagicMock(spec=Runnable)
@@ -232,7 +232,7 @@ def test_error_resources_appended_on_search_error(mock_llm_config: MagicMock, mo
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_error_resources_appended_on_internal_error_fallback(
     mock_llm_config: MagicMock, mock_create: MagicMock
 ) -> None:
@@ -252,7 +252,7 @@ def test_error_resources_appended_on_internal_error_fallback(
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_error_resources_appended_on_llm_error(mock_llm_config: MagicMock, mock_create: MagicMock) -> None:
     """LLM_ERROR with resources — LLM responds without them, safety net appends."""
     mock_model = MagicMock(spec=Runnable)
@@ -273,7 +273,7 @@ def test_error_resources_appended_on_llm_error(mock_llm_config: MagicMock, mock_
 
 @patch("app.services.resource_selector.select_resources")
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_relevance_mode_enforces_only_the_selected_resources(
     mock_llm_config: MagicMock, mock_create: MagicMock, mock_select: MagicMock
 ) -> None:
@@ -300,7 +300,9 @@ def test_relevance_mode_enforces_only_the_selected_resources(
         force_all_resources=False,
     )
 
-    mock_select.assert_called_once_with(resources, question="My friend is overdosing at a party", notes=notes)
+    mock_select.assert_called_once_with(
+        resources, question="My friend is overdosing at a party", notes=notes, llm_config=None
+    )
     assert "911" in result
     assert "151" not in result
     assert "1930" not in result
@@ -308,7 +310,7 @@ def test_relevance_mode_enforces_only_the_selected_resources(
 
 @patch("app.services.resource_selector.select_resources", return_value=[])
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_relevance_mode_no_dump_on_llm_failure(
     mock_llm_config: MagicMock, mock_create: MagicMock, mock_select: MagicMock
 ) -> None:
@@ -335,7 +337,7 @@ def test_relevance_mode_no_dump_on_llm_failure(
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_single_relevance_candidate_is_promoted_to_force_all(
     mock_llm_config: MagicMock, mock_create: MagicMock
 ) -> None:
@@ -365,7 +367,7 @@ def test_single_relevance_candidate_is_promoted_to_force_all(
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_relevance_mode_closes_with_question_resource(mock_llm_config: MagicMock, mock_create: MagicMock) -> None:
     """A question resource is a follow-up, not a candidate the LLM may drop: it always closes the reply."""
     mock_model = MagicMock(spec=Runnable)
@@ -408,7 +410,7 @@ def test_relevance_mode_closes_with_question_resource(mock_llm_config: MagicMock
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_error_description_override_reaches_the_prompt(mock_llm_config: MagicMock, mock_create: MagicMock) -> None:
     """One error type covers several situations: the override tells the model which one to explain."""
     mock_model = MagicMock(spec=Runnable)
@@ -431,7 +433,7 @@ def test_error_description_override_reaches_the_prompt(mock_llm_config: MagicMoc
 
 @patch("app.services.resource_selector.select_resources", return_value=[])
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_fallback_message_override_still_closes_with_the_question(
     mock_llm_config: MagicMock, mock_create: MagicMock, mock_select: MagicMock
 ) -> None:
@@ -462,7 +464,7 @@ def test_fallback_message_override_still_closes_with_the_question(
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_vote_recommendation_fallback_names_no_option(mock_llm_config: MagicMock, mock_create: MagicMock) -> None:
     """When the message LLM fails, the fixed copy still refuses and points to neutral questions."""
     mock_model = MagicMock(spec=Runnable)
@@ -476,7 +478,7 @@ def test_vote_recommendation_fallback_names_no_option(mock_llm_config: MagicMock
 
 
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_error_message_prompt_forbids_first_person(mock_llm_config: MagicMock, mock_create: MagicMock) -> None:
     """The message LLM must get the neutral-voice rule, not an invitation to say "I"."""
     mock_model = MagicMock(spec=Runnable)
@@ -500,7 +502,7 @@ def test_error_message_prompt_forbids_first_person(mock_llm_config: MagicMock, m
     ],
 )
 @patch("app.core.errors.create_chat_model")
-@patch("app.core.errors.LLMConfig")
+@patch("app.core.errors.current_llm_config")
 def test_fallback_messages_avoid_first_person(
     mock_llm_config: MagicMock, mock_create: MagicMock, error_type: ErrorType
 ) -> None:

@@ -6,7 +6,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.core.circuit import LLMCircuitBreaker
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import LLMConfig, create_chat_model, current_llm_config
 from app.core.llm_retry import invoke_with_output_retry
 from app.core.output_parsing import strict_format_instructions
 from app.models.chat import ContextNote, ExternalResource
@@ -47,7 +47,7 @@ def select_resources(
 ) -> list[ExternalResource]:
     """The resources that fit this user, in their configured order; none when the selection fails."""
     try:
-        numbers = set(_select(resources, question or "", notes, llm_config or LLMConfig()))
+        numbers = set(_select(resources, question or "", notes, llm_config or current_llm_config()))
     except Exception as e:
         logger.opt(exception=sys.exc_info()).warning(f"Resource selection failed, including none: {e}")
         return []

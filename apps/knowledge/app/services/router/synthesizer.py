@@ -10,15 +10,17 @@ from app.core.circuit import LLMCircuitBreaker
 from app.core.config import Config
 from app.core.constants import (
     ABBREVIATION_EXPANSION_RULE,
-    ANSWER_TARGET_MAX_CHARS,
+    ANSWER_LENGTH_RULES,
     ATTRIBUTED_CLAIMS_RULE,
     HINDI_SCRIPT_RULES,
     NO_PERSONAL_RECOMMENDATIONS_RULE,
     PLAIN_TEXT_ONLY_INSTRUCTION,
+    SYNTHESIS_LENGTH_RULES,
     WEB_BOILERPLATE_FILTER_INSTRUCTION,
+    AnswerLength,
 )
 from app.core.errors import get_error_message
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import LLMConfig, create_chat_model, current_llm_config
 from app.core.llm_retry import ainvoke_with_output_retry
 from app.core.output_parsing import repair_garbled_json, strict_format_instructions
 from app.models.chat import ErrorType
@@ -41,6 +43,16 @@ def _script_rule(script: str | None) -> str:
         "which is the script the question was written in. "
         "Do NOT transliterate into another script, even if the sub-answers use one."
     )
+
+
+def _neutrality_rules(step: int, passages: str, election_guardrails: bool) -> str:
+    """Sub-steps b and c of the instructions; the no-recommendation rule is an election guardrail (hub flag)."""
+    rules = [f"ATTRIBUTED CLAIMS, NEUTRAL VOICE: {ATTRIBUTED_CLAIMS_RULE}"]
+    if election_guardrails:
+        rules.insert(0, f"NO PERSONAL RECOMMENDATIONS: {NO_PERSONAL_RECOMMENDATIONS_RULE}")
+    scope = f"In the {'two rules' if len(rules) == 2 else 'rule'} below, the {passages} are the passages."
+    lines = [f"{step}b. {scope} {rules[0]}"] + [f"{step}c. {rule}" for rule in rules[1:]]
+    return "\n".join(lines)
 
 
 class SynthesizedOutput(BaseModel):
@@ -78,18 +90,13 @@ The response should be in: {language}{script_rule}
         + ABBREVIATION_EXPANSION_RULE
         + """
    A source answer that uses a bare acronym is not licence to spell it out here: if none of them expands it, neither do you.
-2b. In the two rules below, the source answers are the passages. NO PERSONAL RECOMMENDATIONS: """
-        + NO_PERSONAL_RECOMMENDATIONS_RULE
-        + """
-2c. ATTRIBUTED CLAIMS, NEUTRAL VOICE: """
-        + ATTRIBUTED_CLAIMS_RULE
-        + """
+{neutrality_rules}
    Keep any attribution a source answer already makes (the outlet, organisation, or date it names); never drop it.
 3. Do NOT explicitly mention source names in the answer - write naturally
 4. If sources provide complementary information, combine them smoothly
 5. If one source is clearly more relevant/accurate, prioritize it
 """
-        + f"6. Keep the response concise but comprehensive: 2-4 sentences for simple questions, up to a short paragraph or two for complex ones. Aim to stay under {ANSWER_TARGET_MAX_CHARS} characters; do not over-explain unless explicitly asked.\n"
+        + f"6. {ANSWER_LENGTH_RULES['long']}\n"
         + "7. "
         + PLAIN_TEXT_ONLY_INSTRUCTION
         + "\n8. "
@@ -107,9 +114,9 @@ The response should be in: {language}{script_rule}
         KnowledgeSource.WIKIPEDIA: "Encyclopedia",
     }
 
-    def __init__(self) -> None:
+    def __init__(self, llm_config: LLMConfig | None = None) -> None:
         self.config = Config()
-        self.llm_config = LLMConfig()
+        self.llm_config = llm_config or current_llm_config()
 
     async def synthesize(
         self,
@@ -117,6 +124,7 @@ The response should be in: {language}{script_rule}
         query: str,
         language: str | None = None,
         script: str | None = None,
+        election_guardrails: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         successful_results = [r for r in aggregated.results if r.success and r.answer]
 
@@ -134,7 +142,7 @@ The response should be in: {language}{script_rule}
 
         logger.info(f"Synthesizing response from {len(successful_results)} sources")
         synthesis_result: tuple[str, dict[str, Any]] = await self._synthesize_multiple(
-            successful_results, query, language, script
+            successful_results, query, language, script, election_guardrails
         )
         return synthesis_result
 
@@ -148,6 +156,7 @@ The response should be in: {language}{script_rule}
         query: str,
         language: str | None,
         script: str | None = None,
+        election_guardrails: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         source_answers_text = self._format_source_answers(results)
 
@@ -163,6 +172,7 @@ The response should be in: {language}{script_rule}
                 {
                     "source_answers": source_answers_text,
                     "question": query,
+                    "neutrality_rules": _neutrality_rules(2, "source answers", election_guardrails),
                     "language": language or "the same language as the question",
                     "script_rule": _script_rule(script),
                     "output_format": output_format,
@@ -222,6 +232,8 @@ The response should be in: {language}{script_rule}
         sub_results: list[SubQueryResult],
         language: str | None = None,
         script: str | None = None,
+        election_guardrails: bool = False,
+        answer_length: AnswerLength = "long",
     ) -> tuple[str, dict[str, Any]]:
         answered = [r for r in sub_results if r.answer]
 
@@ -236,7 +248,7 @@ The response should be in: {language}{script_rule}
         status = "multi_subquery" if len(answered) == len(sub_results) else "partial_subquery"
         logger.info(f"Synthesizing final answer from {len(answered)}/{len(sub_results)} sub-query results")
         synthesized: tuple[str, dict[str, Any]] = await self._synthesize_subquery_results(
-            original_query, sub_results, language, script, status
+            original_query, sub_results, language, script, status, election_guardrails, answer_length
         )
         return synthesized
 
@@ -248,6 +260,8 @@ The response should be in: {language}{script_rule}
         language: str | None,
         script: str | None = None,
         synthesis_status: str = "multi_subquery",
+        election_guardrails: bool = False,
+        answer_length: AnswerLength = "long",
     ) -> tuple[str, dict[str, Any]]:
         subquery_answers_text = self._format_subquery_answers(sub_results)
 
@@ -277,18 +291,13 @@ The response should be in: {language}{script_rule}
             + ABBREVIATION_EXPANSION_RULE
             + """
    A sub-answer that uses a bare acronym is not licence to spell it out here: if none of them expands it, neither do you.
-3b. In the two rules below, the sub-query results are the passages. NO PERSONAL RECOMMENDATIONS: """
-            + NO_PERSONAL_RECOMMENDATIONS_RULE
-            + """
-3c. ATTRIBUTED CLAIMS, NEUTRAL VOICE: """
-            + ATTRIBUTED_CLAIMS_RULE
-            + """
+{neutrality_rules}
    Keep any attribution a sub-answer already makes (the outlet, organisation, or date it names); never drop it.
 3d. Add nothing a sub-answer does not state: no advice, conclusions, or "general guidance" of your own, however reasonable it sounds.
 4. Maintain logical flow and coherence
 5. SCOPE FIDELITY: if a sub-answer's guidance is explicitly limited to a stated range or condition (an age, stage, quantity, duration, date, or eligibility window) and the original question states a value OUTSIDE that range, do NOT present that guidance as applying to the user — state its limit instead. When listing options or methods, include ONLY those whose stated scope covers the user's stated value; omit excluded options entirely unless the user explicitly asked about them. For sensitive topics (health, medication, medical procedures, legal matters, finances, personal safety), apply this strictly: never adapt or extrapolate out-of-scope instructions to the user's stated situation; if a sub-answer recommends a different course for that situation (such as seeking trained or professional support), lead with that recommendation.
 """
-            + f"6. Keep the response concise but comprehensive: 2-4 sentences for simple questions, up to a short paragraph or two for complex ones. Aim to stay under {ANSWER_TARGET_MAX_CHARS} characters; do not over-explain unless explicitly asked.\n"
+            + "6. {answer_length_rule}\n"
             + """7. Do NOT mention "sub-query" or "first I found" etc. - write as if answering the original question directly
 8. """
             + PLAIN_TEXT_ONLY_INSTRUCTION
@@ -313,6 +322,8 @@ The response should be in: {language}{script_rule}
                 {
                     "original_query": original_query,
                     "subquery_answers": subquery_answers_text,
+                    "neutrality_rules": _neutrality_rules(3, "sub-query results", election_guardrails),
+                    "answer_length_rule": SYNTHESIS_LENGTH_RULES[answer_length],
                     "language": language or "the same language as the question",
                     "script_rule": _script_rule(script),
                     "output_format": output_format,

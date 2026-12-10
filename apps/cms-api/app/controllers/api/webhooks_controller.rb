@@ -28,7 +28,7 @@ class Api::WebhooksController < ApplicationController
       head :bad_request
     end
   rescue => e
-    LogService.log(:error, "WhatsappWebhook", "Unhandled webhook request: #{request.raw_post} (headers: #{request.headers.select { |k, _| k.start_with?("HTTP_") }}) (error: #{e.message})")
+    LogService.log(:error, "WhatsappWebhook", "Unhandled webhook request (error: #{e.message})")
     head :ok
   end
 

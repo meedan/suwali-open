@@ -64,11 +64,6 @@
       }
     }
 
-    h3 {
-      font: var(--font-14-semibold);
-      margin: 8px 0 16px;
-    }
-
     p {
       font: var(--font-12-regular);
 
@@ -184,19 +179,16 @@
   }
 }
 
+/* A default only: :where() drops its specificity so a section's own h3 rule always wins */
+:where(.settingsWrapper .settingContent) h3 {
+  font: var(--font-14-semibold);
+  margin: 8px 0 16px;
+}
+
 .updatePhoto {
   .updatePhotoContent {
     display: flex;
     gap: 16px;
-  }
-
-  .profilePhoto {
-    border: solid 2px var(--border-color-panel);
-    border-radius: var(--border-radius-circle);
-    flex: 0 0 88px;
-    font: var(--font-12-regular);
-    height: 88px;
-    width: 88px;
   }
 }
 

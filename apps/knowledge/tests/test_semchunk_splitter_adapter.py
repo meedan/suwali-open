@@ -126,15 +126,17 @@ async def test_run_returns_indexed_textchunks(mock_chunkerify: MagicMock) -> Non
     assert indexes == [0, 1]
 
 
-def test_tiktoken_validation_raises_value_error() -> None:
+@patch("app.services.semchunk_splitter_adapter.semchunk.semchunk.chunkerify")
+def test_tiktoken_unknown_model_falls_back_to_o200k_base(mock_chunkerify: MagicMock) -> None:
     with patch("app.services.semchunk_splitter_adapter.tiktoken.encoding_for_model", side_effect=KeyError):
-        with pytest.raises(ValueError):
-            SemchunkTextSplitterAdapter(
-                chunk_size=10,
-                chunk_overlap=0,
-                tokenizer_provider="TIKTOKEN",
-                model_name="bad-model",
-            )
+        SemchunkTextSplitterAdapter(
+            chunk_size=10,
+            chunk_overlap=0,
+            tokenizer_provider="TIKTOKEN",
+            model_name="gpt-6-luna",
+        )
+
+    mock_chunkerify.assert_called_once_with("o200k_base", chunk_size=10, memoize=True)
 
 
 @patch("app.services.semchunk_splitter_adapter.semchunk.semchunk.chunkerify")

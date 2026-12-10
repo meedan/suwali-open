@@ -120,7 +120,7 @@ const valueMessages = defineMessages({
   },
   teamSelected: {
     id: 'global.teamSelected',
-    defaultMessage: '{count} {count, plural, one {team member} other {team members}} selected',
+    defaultMessage: '{count, plural, one {# team member selected} other {# team members selected}}',
     description: 'Label showing count of selected team members',
   },
 });

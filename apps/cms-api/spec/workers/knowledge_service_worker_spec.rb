@@ -214,7 +214,6 @@ RSpec.describe KnowledgeServiceWorker, type: :worker do
         anything,
         anything,
         anything,
-        anything,
         anything
       )
 
@@ -227,7 +226,7 @@ RSpec.describe KnowledgeServiceWorker, type: :worker do
       hub.topics.create!(name: "Elections")
 
       expect(KnowledgeService).to receive(:chat) do |*args|
-        expect(args[6]).to match_array(["Climate", "Elections"])
+        expect(args[5]).to match_array(["Climate", "Elections"])
       end
 
       described_class.new.perform("chat", incoming_message.id)
@@ -237,7 +236,7 @@ RSpec.describe KnowledgeServiceWorker, type: :worker do
       conversation = incoming_message.conversation
       conversation.update!(context: [{"id" => "n1", "text" => "Lives in Nairobi", "message_id" => 1, "created_at" => "2026-10-12T00:00:00Z"}])
 
-      expect(KnowledgeService).to receive(:chat) { |*args| expect(args[7]).to eq([{"id" => "n1", "text" => "Lives in Nairobi"}]) }
+      expect(KnowledgeService).to receive(:chat) { |*args| expect(args[6]).to eq([{"id" => "n1", "type" => "location", "text" => "Lives in Nairobi"}]) }
       described_class.new.perform("chat", incoming_message.id)
     end
 
@@ -259,7 +258,7 @@ RSpec.describe KnowledgeServiceWorker, type: :worker do
       create(:external_resource, hub: hub, scenarios: ["role_description"])
       message = create(:message, direction: "incoming", conversation: create(:conversation, hub: hub))
 
-      expect(KnowledgeService).to receive(:chat) do |hub_id, message_id, body, history, personalization, recency_first_enabled|
+      expect(KnowledgeService).to receive(:chat) do |hub_id, message_id, body, history, personalization|
         expect(hub_id).to eq(hub.id)
         expect(personalization[:name]).to eq("KnowledgeBot")
       end
@@ -267,24 +266,15 @@ RSpec.describe KnowledgeServiceWorker, type: :worker do
       described_class.new.perform("chat", message.id)
     end
 
-    it "sends the hub's location gate flag with the conversation context" do
-      hub = create(:hub, allowed_features: {"LOCATION_GATE" => true})
+    it "sends the hub's tuning" do
+      hub = create(:hub, tuning: {"required_context" => ["location"], "recency_window_days" => 90, "max_content_age_days" => 730})
       message = create(:message, direction: "incoming", conversation: create(:conversation, hub: hub))
 
       expect(KnowledgeService).to receive(:chat) do |*args|
-        expect(args[7]).to eq([])
-        expect(args[8]).to be(true)
+        expect(args[7]).to eq({"recency_first" => false, "election_guardrails" => false, "required_context" => ["location"], "recency_window_days" => 90, "max_content_age_days" => 730, "answer_length" => "long"})
       end
 
       described_class.new.perform("chat", message.id)
-    end
-
-    it "sends the location gate flag off for a hub without the feature" do
-      expect(KnowledgeService).to receive(:chat) do |*args|
-        expect(args[8]).to be(false)
-      end
-
-      described_class.new.perform("chat", incoming_message.id)
     end
   end
 

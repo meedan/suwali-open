@@ -108,11 +108,11 @@
     }
 
     &::-webkit-progress-value {
-      background-color: var(--color-pink-53);
+      background-color: var(--color-negative);
     }
 
     &::-moz-progress-bar {
-      background-color: var(--color-pink-53);
+      background-color: var(--color-negative);
     }
   }
 }

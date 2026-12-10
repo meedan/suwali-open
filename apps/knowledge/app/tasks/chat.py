@@ -8,7 +8,7 @@ from rq.job import get_current_job
 
 from app.core.debug_log import DebugLog, debug_log_capture
 from app.core.logging import publish_chat_duration_details_metrics, publish_metric
-from app.models.chat import ChatRequest, ChatStatus, ContextNote, Message, Metadata, PersonalizationSettings
+from app.models.chat import ChatRequest, ChatStatus, ContextNote, HubTuning, Message, Metadata, PersonalizationSettings
 from app.services.callback_service import enqueue_callback, send_chat_status_sync
 from app.services.neo4j_timing import neo4j_timing
 from app.services.router import RAGRouter
@@ -21,10 +21,9 @@ async def process_chat(
     history: list[dict[str, str]] | None = None,
     personalization: dict[str, Any] | None = None,
     callback_url: str = "",
-    recency_first_enabled: bool | None = None,
     existing_topics: list[str] | None = None,
     conversation_context: list[dict[str, str]] | None = None,
-    location_gate_enabled: bool | None = None,
+    hub_tuning: dict[str, Any] | None = None,
     debug: bool = False,
 ) -> None:
     start_time = time.perf_counter()
@@ -36,10 +35,9 @@ async def process_chat(
             history,
             personalization,
             callback_url,
-            recency_first_enabled,
             existing_topics,
             conversation_context,
-            location_gate_enabled,
+            hub_tuning,
             start_time,
             debug_log,
         )
@@ -52,10 +50,9 @@ async def _process_chat(
     history: list[dict[str, str]] | None,
     personalization: dict[str, Any] | None,
     callback_url: str,
-    recency_first_enabled: bool | None,
     existing_topics: list[str] | None,
     conversation_context: list[dict[str, str]] | None,
-    location_gate_enabled: bool | None,
+    hub_tuning: dict[str, Any] | None,
     start_time: float,
     debug_log: DebugLog | None,
 ) -> None:
@@ -80,10 +77,9 @@ async def _process_chat(
             message=message,
             history=parsed_history,
             personalization=parsed_personalization,
-            recency_first_enabled=recency_first_enabled,
+            hub_tuning=HubTuning(**(hub_tuning or {})),
             existing_topics=existing_topics or [],
             conversation_context=parsed_context,
-            location_gate_enabled=location_gate_enabled,
         )
 
         rag_router = RAGRouter(hub_id, status_callback=notify)

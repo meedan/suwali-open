@@ -53,7 +53,7 @@ describe('HubDetails with a hub that is not available', () => {
     renderHubDetails();
 
     expect(await screen.findByText('This content is not available')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Admin dashboard' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Active hubs' })).not.toBeInTheDocument();
     expect(document.title).toMatch(/^Page not found \|/);
   });
 });

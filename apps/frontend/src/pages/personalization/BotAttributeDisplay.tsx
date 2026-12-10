@@ -1,9 +1,10 @@
 import clsx from 'clsx';
-import { defineMessages, FormattedMessage, useIntl } from 'react-intl';
+import { defineMessages, FormattedList, FormattedMessage, useIntl } from 'react-intl';
 import { useQuery } from '@tanstack/react-query';
 
 import type { Tone } from '@customTypes/hub';
 
+import { localLanguageName, localLanguageNames } from '@helpers/languages';
 import { getPersonalizationIcon } from "@helpers/source";
 import { toneDescriptions, toneLabels } from '@helpers/tone';
 
@@ -12,6 +13,7 @@ import { fetchAbout } from '@services/AboutService';
 import Icon from '@ui-components/layout/Icon';
 import ParsedText from '@ui-components/layout/ParsedText';
 
+import LanguageName from './LanguageName';
 import styles from './Personalization.module.css';
 
 const languagesMessages = defineMessages({
@@ -24,7 +26,7 @@ const languagesMessages = defineMessages({
 
 type BotAttributeDisplayProps =
   | { type: 'name' | 'description' | 'tone'; value: string }
-  // No languages means all of them
+  // No languages means the end-user's language
   | { type: 'languages'; languages: string[]; defaultLanguage?: string };
 
 const BotAttributeDisplay = (props: BotAttributeDisplayProps) => {
@@ -37,40 +39,66 @@ const BotAttributeDisplay = (props: BotAttributeDisplayProps) => {
     enabled: type === 'languages',
   });
 
-  const languageName = (code: string) => aboutData?.languages?.find(language => language.code === code)?.name || code;
+  const languageOption = (code: string) => aboutData?.languages?.find(language => language.code === code) ?? { code, name: code };
 
   const isTone = (toneValue: string): toneValue is Tone => toneValue in toneLabels;
 
   const renderContent = () => {
     if (props.type === 'languages') {
-      // No languages saved means all of them, which are then the ones to list. English is the default until another is chosen.
-      const isAll = props.languages.length === 0;
-      const codes = isAll ? (aboutData?.languages ?? []).map(language => language.code) : props.languages;
+      // English is the default until another is chosen
       const defaultLanguage = props.defaultLanguage || 'en';
+
+      // No languages saved means the chatbot responds in the end-user's language, not only in the ones listed in /about
+      if (props.languages.length === 0) {
+        return (
+          <>
+            <FormattedMessage
+              id="global.availableLanguagesMostSummary"
+              defaultMessage="Your chatbot responds in most languages."
+              description="Summary of the available languages setting when the chatbot responds in whatever language the end-user writes in"
+              tagName="h3"
+            />
+            <FormattedMessage
+              id="global.availableLanguagesMostDefaultSummary"
+              defaultMessage="It starts conversations in <strong>{language}</strong>."
+              description="Under the summary of the available languages setting, the chatbot’s default language. Example: It starts conversations in English."
+              tagName="p"
+              values={{ language: localLanguageName(languageOption(defaultLanguage), intl.locale), strong: msg => <strong key="strong">{msg}</strong> }}
+            />
+            {aboutData?.languages?.length ?
+              <FormattedMessage
+                id="global.availableLanguagesReliable"
+                defaultMessage="Its answers are most reliable in {languages}."
+                description="Says which languages the chatbot’s answers are most reliable in. {languages} is a list of language names, such as: English, French, and Spanish"
+                tagName="p"
+                values={{ languages: <FormattedList key="languages" type="conjunction" value={localLanguageNames(aboutData.languages, intl.locale)} /> }}
+              /> :
+              null
+            }
+            <FormattedMessage
+              id="global.availableLanguagesCaveat"
+              defaultMessage="In less common languages and dialects, its answers can be less accurate, and it may respond in a related language or in your default language instead."
+              description="Warns that the chatbot’s answers in less common languages and dialects can be less accurate, or come in another language"
+              tagName="p"
+            />
+          </>
+        );
+      }
 
       return (
         <>
-          {isAll ? (
-            <FormattedMessage
-              id="global.allAvailableLanguageRespond"
-              defaultMessage="Your chatbot will respond in all available languages."
-              description="Descriptive label or title to indicate that all available languages are listed"
-              tagName="h3"
-            />
-          ) : (
-            <FormattedMessage
-              id="global.availableLanguageRespond"
-              defaultMessage="Your chatbot will respond in the following languages:"
-              description="Descriptive label or title to indicate the available languages"
-              tagName="h3"
-            />
-          )}
+          <FormattedMessage
+            id="global.availableLanguagesOnlySummary"
+            defaultMessage="Your chatbot responds only in these languages:"
+            description="Summary of the available languages setting when the chatbot is limited to some languages, followed by a list of them"
+            tagName="h3"
+          />
           <ul className={styles.bulletList}>
-            {codes.map(code => (
+            {props.languages.map(code => (
               <li key={code}>
                 {code === defaultLanguage
-                  ? <FormattedMessage {...languagesMessages.defaultLanguageItem} values={{ language: languageName(code), strong: msg => <strong key="strong">{msg}</strong> }} />
-                  : <strong>{languageName(code)}</strong>
+                  ? <FormattedMessage {...languagesMessages.defaultLanguageItem} values={{ language: <LanguageName key="language" language={languageOption(code)} />, strong: msg => <strong key="strong">{msg}</strong> }} />
+                  : <strong><LanguageName language={languageOption(code)} /></strong>
                 }
               </li>
             ))}

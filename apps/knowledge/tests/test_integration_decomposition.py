@@ -1,5 +1,6 @@
 """Integration tests for query decomposition via /chat."""
 
+import re
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
@@ -15,7 +16,10 @@ pytestmark = pytest.mark.integration
 # (message_id, message) per decomposition case
 DECOMPOSITION_QUERIES: dict[str, tuple[int, str]] = {
     "multi_intent": (999, "What is PRISM and who created it? Also, what organization are they from?"),
-    "temporal_comparison": (1000, "What projects did Meedan work on, and what were their key achievements?"),
+    "temporal_comparison": (
+        1000,
+        "How did the copper export index in the Veridian Republic change between 2024 and 2026?",
+    ),
     "simple": (1001, "What is Meedan?"),
     "both_answered": (1002, "Who is the director of research at Meedan and what is PRISM?"),
     "mixed": (1003, "What is PRISM, and how do I make traditional spaghetti carbonara?"),
@@ -53,8 +57,12 @@ _GAP_ACKNOWLEDGEMENT_PHRASES = [
     "not found",
     "does not contain",
     "do not contain",
+    "does not include",
+    "do not include",
     "cannot provide",
     "can't provide",
+    "cannot supply",
+    "can't supply",
     "no details",
     "not available",
     "cannot confirm",
@@ -186,7 +194,9 @@ def test_query_decomposition_temporal_comparison(
     assert status in _ALL_ANSWERED_SYNTHESIS_STATUSES, (
         f"Expected all sub-queries answered (multi_subquery or fallback_concatenation), got {status}"
     )
-    assert "meedan" in answer, "Answer should mention Meedan"
+    # index values in veridian-copper-index-2024.txt and -2026.txt
+    for figure in ("44", "68"):
+        assert re.search(rf"\b{figure}\b", answer), f"Answer should give the {figure} index figure: {answer}"
     logger.info("Query decomposition temporal comparison test passed")
 
 

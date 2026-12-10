@@ -24,6 +24,7 @@
     gap: 4px;
 
     .icon {
+      flex: 0 0 content;
       font-size: var(--icon-size-font-relative-large);
     }
 
@@ -52,7 +53,6 @@
 
     &.breakList {
       flex-basis: 100%;
-      padding: 8px 0 0;
 
       &::before {
         display: none;

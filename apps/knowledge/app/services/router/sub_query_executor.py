@@ -4,9 +4,9 @@ import time
 
 from loguru import logger
 
-from app.core.config import Config
 from app.core.context import pipeline_step
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import create_chat_model
+from app.core.settings import Settings, current_settings
 from app.models.chat import DurationKey
 from app.services import language as language_service
 from app.services.router.aggregator import ResultAggregator
@@ -27,13 +27,13 @@ class SubQueryExecutor:
         self,
         enrichers: list[KnowledgeHandler],
         internal_handler: InternalKBHandler | None,
+        settings: Settings | None = None,
     ) -> None:
         self.enrichers = enrichers
         self.internal_handler = internal_handler
-        self.config = Config()
-        self.llm_config = LLMConfig()
+        self.settings = settings or current_settings()
 
-        parallel = getattr(self.config, "router_parallel_execution", True)
+        parallel = self.settings.hub.router_parallel_execution
         self.enricher_aggregator = ResultAggregator(self.enrichers, parallel=parallel)
 
     @staticmethod
@@ -297,7 +297,7 @@ Answers:
 Provide a concise, unified answer that incorporates the most relevant information.{language_instruction}"""
 
         try:
-            llm = create_chat_model(self.llm_config.llm_sub_query_executor, self.llm_config)
+            llm = create_chat_model(self.settings.llm.llm_sub_query_executor, self.settings.llm)
             response = await llm.ainvoke(prompt)
             return str(response.content)
 

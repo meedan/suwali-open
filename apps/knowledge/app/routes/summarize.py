@@ -4,6 +4,8 @@ import time
 from fastapi import APIRouter, HTTPException, status
 from loguru import logger
 
+from app.core.context import hub_id_context
+from app.core.llm_config import load_llm_config
 from app.models.summarize import MAX_SUMMARIZE_CHARS, SummarizeMetadata, SummarizeRequest, SummarizeResponse
 from app.services import language
 from app.services.document import Document
@@ -47,7 +49,9 @@ async def summarize(payload: SummarizeRequest) -> SummarizeResponse:
 
     try:
         sample = "\n\n".join(texts)
-        summary_language, confidence = await language.detect_text(sample)
+        # hub_id is 0 for text-only requests, which then load the hub-agnostic "knowledge" configuration
+        with hub_id_context(payload.hub_id):
+            summary_language, confidence = await language.detect_text(sample)
         logger.info(f"Detected summarization language: {summary_language} (confidence: {confidence:.2f})")
         if not summary_language and payload.default_language:
             # Use the default language if no language was detected
@@ -55,7 +59,9 @@ async def summarize(payload: SummarizeRequest) -> SummarizeResponse:
             summary_language = payload.default_language
 
         # Create summarizer and generate summary
-        summarizer = Summarizer(texts, language=summary_language, markdown=True)
+        summarizer = Summarizer(
+            texts, language=summary_language, markdown=True, llm_config=load_llm_config(payload.hub_id)
+        )
         summary = summarizer.run()
 
         # Calculate processing time

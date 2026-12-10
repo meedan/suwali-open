@@ -1,0 +1,102 @@
+.needsAttention {
+  .signals {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+}
+
+.signal {
+  border-block-end: 1px solid var(--border-color-panel);
+
+  &:last-child {
+    border-block-end: 0;
+  }
+
+  summary {
+    align-items: center;
+    cursor: pointer;
+    display: flex;
+    gap: 8px;
+    list-style: none;
+    padding-block: 10px;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+
+    &:hover h3 {
+      color: var(--link-color);
+    }
+  }
+
+  h3 {
+    font: var(--font-14-semibold);
+  }
+
+  .chevron {
+    color: var(--text-color-secondary);
+    font-size: var(--icon-size-16);
+    transition: transform 0.15s ease;
+  }
+
+  .statusIcon {
+    font-size: var(--icon-size-18);
+  }
+
+  details[open] .chevron {
+    transform: rotate(90deg);
+  }
+}
+
+.clearRow {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  padding-block: 10px;
+
+  /* Lines the icon up with the open/close chevron of the rows that have one */
+  padding-inline-start: 24px;
+}
+
+.clear {
+  h3 {
+    color: var(--text-color-secondary);
+    font-weight: var(--font-weight-regular);
+  }
+
+  .statusIcon {
+    color: var(--color-positive);
+  }
+}
+
+.pink .statusIcon {
+  color: var(--color-negative);
+}
+
+.yellow .statusIcon {
+  color: var(--color-neutral);
+}
+
+.signalItems {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-14);
+  gap: 12px;
+  list-style: disc;
+  margin: 0;
+  padding-block: 0 24px;
+  padding-inline: 42px 0;
+}
+
+.itemDetail {
+  color: var(--text-color-secondary);
+  margin-inline-start: 6px;
+}
+
+.fullListLink {
+  display: inline-block;
+  font-size: var(--font-size-14);
+  margin-block-end: 12px;
+  margin-inline-start: 50px;
+}

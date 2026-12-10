@@ -1,0 +1,38 @@
+.platformAdminBar {
+  background-color: var(--background-color-bg0);
+  border-block-end: 1px solid var(--border-color-panel);
+  flex: none;
+
+  ul {
+    display: flex;
+    gap: 4px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .primaryRow {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding-block: 8px;
+    padding-inline: 12px 24px;
+
+    ul {
+      flex-wrap: wrap;
+    }
+  }
+
+  .exitLink {
+    margin-inline-start: auto;
+  }
+
+  .pagesRow {
+    border-block-start: 1px solid var(--border-color-panel);
+    overflow-x: auto;
+    padding-block: 6px;
+    padding-inline: 16px 24px;
+    white-space: nowrap;
+  }
+}

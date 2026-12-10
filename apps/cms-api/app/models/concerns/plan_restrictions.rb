@@ -76,13 +76,11 @@ module PlanRestrictions
     Message
       .outgoing
       .joins(:conversation)
-      .where.not("conversations.platform" => "internal")
+      .merge(Conversation.not_internal)
       .where("conversations.hub_id" => id)
       .where("messages.created_at" => Time.current.beginning_of_month..)
       .count
   end
-
-  private
 
   def total_documents
     Document.joins(:source).where("sources.hub_id" => id, "sources.deleted_at" => nil).count

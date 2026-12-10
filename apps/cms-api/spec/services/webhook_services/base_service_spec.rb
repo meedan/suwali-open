@@ -26,6 +26,28 @@ RSpec.describe WebhookServices::BaseService, type: :service do
     create(:message, :outgoing, conversation: conversation, state: :closed_window)
   end
 
+  describe "#create_message" do
+    it "logs the incoming message by our own ids, never the platform's" do
+      allow(LogService).to receive(:log)
+
+      message = service.send(:create_message, conversation, {id: "wamid.HBgLMTU1NTEyMzQ1NjcVAgASGBQz", text: "hi", raw: {"from" => "15551234567"}})
+
+      expect(LogService).to have_received(:log).with(:info, "WebhookServices::BaseService",
+        /message #{message.id}\b.*ExternalUser #{external_user.id}\b.*conversation #{conversation.id}\b/)
+      expect(LogService).not_to have_received(:log).with(anything, anything, /15551234567|wamid/)
+    end
+  end
+
+  describe "#find_or_create_conversation" do
+    it "tags the Sentry scope with our external user id" do
+      allow(Sentry).to receive(:set_tags)
+
+      service.send(:find_or_create_conversation, external_user)
+
+      expect(Sentry).to have_received(:set_tags).with(external_user_id: external_user.id)
+    end
+  end
+
   describe "#create_sources_message" do
     it "marks a sources reply to a topic notification as out-of-band, so it does not start the inactivity timer" do
       notification = create(:message, :outgoing, conversation: conversation, state: :topic_notification)

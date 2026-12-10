@@ -12,7 +12,7 @@ RSpec.describe "User Sessions API", type: :request do
     }, as: :json
 
     expect(response).to have_http_status(:ok)
-    expect(response.parsed_body["message"]).to eq("Logged in successfully")
+    expect(response.parsed_body["message"]).to eq(I18n.t(:message_logged_in_successfully))
     expect(response.headers["Authorization"]).to be_present
   end
 
@@ -63,7 +63,7 @@ RSpec.describe "User Sessions API", type: :request do
     delete "/api/logout", headers: {"Authorization" => token}
 
     expect(response).to have_http_status(:ok)
-    expect(response.parsed_body["message"]).to include("Logged out")
+    expect(response.parsed_body["message"]).to eq(I18n.t(:message_logged_out_successfully))
   end
 
   it "fails login with invalid credentials" do
@@ -155,7 +155,7 @@ describe "Sessions API" do
         required: ["user"]
       }
 
-      response "200", "Logged in successfully" do
+      response "200", "Signed in successfully" do
         let!(:test_user) do
           create(:user,
             email: "foo@bar.test",
@@ -192,7 +192,7 @@ describe "Sessions API" do
       tags "User"
       security [bearerAuth: []]
 
-      response "200", "Logged out successfully" do
+      response "200", "Signed out successfully" do
         let(:Authorization) { nil }
         run_test! do |response|
           expect(response).to have_http_status(:ok)

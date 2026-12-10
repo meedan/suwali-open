@@ -13,7 +13,7 @@
 
     p {
       color: var(--text-color-primary);
-      font: var(--font-16-regular);
+      font: var(--font-14-regular);
       margin: 20px 0 0;
     }
   }

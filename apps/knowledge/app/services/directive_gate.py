@@ -22,7 +22,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.core.circuit import LLMCircuitBreaker
-from app.core.llm_config import LLMConfig, create_chat_model
+from app.core.llm_config import LLMConfig, create_chat_model, current_llm_config
 from app.core.llm_retry import ainvoke_with_output_retry
 from app.core.output_parsing import strict_format_instructions
 from app.models.chat import ExternalResource, PersonalizationSettings
@@ -163,7 +163,7 @@ async def directive_violation(
     ]
 
     try:
-        verdict = await _judge_llm(messages, llm_config or LLMConfig(), verdict_model)
+        verdict = await _judge_llm(messages, llm_config or current_llm_config(), verdict_model)
     except Exception as e:
         logger.opt(exception=sys.exc_info()).warning(f"Directive judge failed: {e}")
         return None
@@ -210,7 +210,7 @@ async def enforce_profile_directives(
     if not any(t.strip() for t in [*profile_texts, *(m.text for m in marked or [])]):
         return answer
 
-    config = llm_config or LLMConfig()
+    config = llm_config or current_llm_config()
     for _ in range(2):
         behavior = await directive_violation(answer, profile_texts, config, marked=marked)
         if behavior is None:

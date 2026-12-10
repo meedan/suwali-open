@@ -56,10 +56,12 @@ const Hub = ({
     <NavLink className={clsx(className, styles.hub)} to={hubPath('/dashboard')} title={intl.formatMessage(messages.dashboard)}>
       { avatar && (
         <Avatar
+          className={styles.hubAvatar}
+          kind="hub"
+          size="medium"
+          stroke
           picture={hub?.profile_picture_url}
           name={hub?.name}
-          fallback={hub?.name.substring(0, 1)}
-          className={styles.hubAvatar}
         />
       )}
       { name && (

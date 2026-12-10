@@ -9,25 +9,20 @@ import { fetchLatestBulkConversationExport, requestBulkConversationExport } from
 import usePageTitle from '@hooks/usePageTitle';
 import { useToast } from '@hooks/useToast';
 
-import Button, { ButtonLink } from '@ui-components/input/Button';
-import Icon from '@ui-components/layout/Icon';
+import Button from '@ui-components/input/Button';
 import { PanelLoading } from '@ui-components/layout/LoadingIndicator';
 
 import styles from './Dashboard.module.css';
 import HubConversationsExportTable from './HubConversationsExportTable';
 import HubSelect from './HubSelect';
 import pageStyles from './MessageReportsExport.module.css';
+import PageHeader from './PageHeader';
 
 const POLLING_INTERVAL = 3000;
 
 const positiveInteger = (value: string | null) => (value && /^[1-9]\d*$/.test(value) ? value : null);
 
 const messages = defineMessages({
-  backLink: {
-    id: 'global.adminDashboardTitle',
-    defaultMessage: 'Admin dashboard',
-    description: 'Title for the admin dashboard page or link to the dashboard',
-  },
   hubLabel: {
     id: 'admin.exportHubConversations.hubLabel',
     defaultMessage: 'Hub',
@@ -57,8 +52,8 @@ const ExportHubConversations = () => {
   usePageTitle(
     <FormattedMessage
       id="admin.exportHubConversationsLabel"
-      defaultMessage="Export hub conversations"
-      description="Label for the button that opens the export hub conversations page, and that page’s title"
+      defaultMessage="Export conversations"
+      description="Name of the platform-admin page for exporting a hub’s conversations, used as its title and in links to it; names the page, not the action of exporting"
     />
   );
 
@@ -112,25 +107,15 @@ const ExportHubConversations = () => {
 
   return (
     <main className={styles.adminDashboardContainer}>
-      <header>
-        <div className={pageStyles.titleRow}>
-          <ButtonLink
-            aria-label={intl.formatMessage(messages.backLink)}
-            className={pageStyles.backButton}
-            iconLeft={<Icon id="arrow_left" aria-hidden />}
-            size="large"
-            themeMode
-            variant="filled"
-            to="/platform-admin"
-          />
+      <PageHeader
+        title={(
           <FormattedMessage
             id="admin.exportHubConversationsLabel"
-            defaultMessage="Export hub conversations"
-            description="Label for the button that opens the export hub conversations page, and that page’s title"
-            tagName="h1"
+            defaultMessage="Export conversations"
+            description="Name of the platform-admin page for exporting a hub’s conversations, used as its title and in links to it; names the page, not the action of exporting"
           />
-        </div>
-      </header>
+        )}
+      />
       <section>
         <fieldset className="form-sections">
           <HubSelect

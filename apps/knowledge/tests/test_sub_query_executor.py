@@ -48,19 +48,17 @@ def mock_internal_handler() -> MagicMock:
     return handler
 
 
-@patch("app.services.router.sub_query_executor.Config")
-@patch("app.services.router.sub_query_executor.LLMConfig")
+@patch("app.services.router.sub_query_executor.current_settings")
 @patch("app.services.router.sub_query_executor.ResultAggregator")
 async def test_execute_single_subquery(
     mock_aggregator_class: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_routes: list[RouteDecision],
     mock_enricher: MagicMock,
     mock_internal_handler: MagicMock,
 ) -> None:
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_parallel_execution = False
 
     mock_aggregator = mock_aggregator_class.return_value
@@ -99,21 +97,19 @@ async def test_execute_single_subquery(
     assert result.total_latency_ms > 0
 
 
-@patch("app.services.router.sub_query_executor.Config")
-@patch("app.services.router.sub_query_executor.LLMConfig")
+@patch("app.services.router.sub_query_executor.current_settings")
 @patch("app.services.router.sub_query_executor.ResultAggregator")
 @patch("app.services.router.sub_query_executor.create_chat_model")
 async def test_execute_sequential_with_dependencies(
     mock_create: MagicMock,
     mock_aggregator_class: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_routes: list[RouteDecision],
     mock_enricher: MagicMock,
     mock_internal_handler: MagicMock,
 ) -> None:
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_parallel_execution = False
 
     mock_aggregator = mock_aggregator_class.return_value
@@ -155,19 +151,17 @@ async def test_execute_sequential_with_dependencies(
     assert mock_internal_handler.retrieve.call_count == 2
 
 
-@patch("app.services.router.sub_query_executor.Config")
-@patch("app.services.router.sub_query_executor.LLMConfig")
+@patch("app.services.router.sub_query_executor.current_settings")
 @patch("app.services.router.sub_query_executor.ResultAggregator")
 async def test_execute_with_no_successful_results(
     mock_aggregator_class: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_routes: list[RouteDecision],
     mock_enricher: MagicMock,
     mock_internal_handler: MagicMock,
 ) -> None:
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_parallel_execution = False
 
     mock_aggregator = mock_aggregator_class.return_value
@@ -201,21 +195,19 @@ async def test_execute_with_no_successful_results(
     assert result.results[0].answer is None
 
 
-@patch("app.services.router.sub_query_executor.Config")
-@patch("app.services.router.sub_query_executor.LLMConfig")
+@patch("app.services.router.sub_query_executor.current_settings")
 @patch("app.services.router.sub_query_executor.ResultAggregator")
 @patch("app.services.router.sub_query_executor.create_chat_model")
 async def test_synthesize_multiple_sources(
     mock_create: MagicMock,
     mock_aggregator_class: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_routes: list[RouteDecision],
     mock_enricher: MagicMock,
     mock_internal_handler: MagicMock,
 ) -> None:
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_parallel_execution = False
 
     mock_aggregator = mock_aggregator_class.return_value
@@ -259,19 +251,17 @@ async def test_synthesize_multiple_sources(
     mock_llm.ainvoke.assert_called_once()
 
 
-@patch("app.services.router.sub_query_executor.Config")
-@patch("app.services.router.sub_query_executor.LLMConfig")
+@patch("app.services.router.sub_query_executor.current_settings")
 @patch("app.services.router.sub_query_executor.ResultAggregator")
 async def test_accumulated_facts_passed_to_later_queries(
     mock_aggregator_class: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_routes: list[RouteDecision],
     mock_enricher: MagicMock,
     mock_internal_handler: MagicMock,
 ) -> None:
-    mock_config = mock_config_class.return_value
+    mock_config = mock_config_class.return_value.hub
     mock_config.router_parallel_execution = False
 
     mock_aggregator = mock_aggregator_class.return_value
@@ -390,18 +380,16 @@ def _make_handler_result(answer: str) -> HandlerResult:
     )
 
 
-@patch("app.services.router.sub_query_executor.Config")
-@patch("app.services.router.sub_query_executor.LLMConfig")
+@patch("app.services.router.sub_query_executor.current_settings")
 @patch("app.services.router.sub_query_executor.ResultAggregator")
 async def test_execute_independent_subqueries_run_in_parallel(
     mock_aggregator_class: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_internal_handler: MagicMock,
 ) -> None:
     """Three independent sub-queries should run in a single layer (parallel)."""
-    mock_config_class.return_value.router_parallel_execution = False
+    mock_config_class.return_value.hub.router_parallel_execution = False
     mock_aggregator_class.return_value.aggregate = AsyncMock(return_value=MagicMock(results=[]))
 
     async def slow_retrieve(query: str, context: QueryContext, **kwargs: object) -> HandlerResult:
@@ -426,18 +414,16 @@ async def test_execute_independent_subqueries_run_in_parallel(
     assert result.total_latency_ms < 700
 
 
-@patch("app.services.router.sub_query_executor.Config")
-@patch("app.services.router.sub_query_executor.LLMConfig")
+@patch("app.services.router.sub_query_executor.current_settings")
 @patch("app.services.router.sub_query_executor.ResultAggregator")
 async def test_execute_dependent_subqueries_respect_ordering(
     mock_aggregator_class: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_internal_handler: MagicMock,
 ) -> None:
     """Q1 depends on Q0 — Q0 must complete before Q1 starts."""
-    mock_config_class.return_value.router_parallel_execution = False
+    mock_config_class.return_value.hub.router_parallel_execution = False
     mock_aggregator_class.return_value.aggregate = AsyncMock(return_value=MagicMock(results=[]))
 
     call_order: list[str] = []
@@ -463,18 +449,16 @@ async def test_execute_dependent_subqueries_respect_ordering(
     assert result.results[1].answer == "Answer to Q1"
 
 
-@patch("app.services.router.sub_query_executor.Config")
-@patch("app.services.router.sub_query_executor.LLMConfig")
+@patch("app.services.router.sub_query_executor.current_settings")
 @patch("app.services.router.sub_query_executor.ResultAggregator")
 async def test_execute_error_in_one_does_not_block_others(
     mock_aggregator_class: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_internal_handler: MagicMock,
 ) -> None:
     """If one sub-query's handler fails, the others in the same layer still complete."""
-    mock_config_class.return_value.router_parallel_execution = False
+    mock_config_class.return_value.hub.router_parallel_execution = False
     mock_aggregator_class.return_value.aggregate = AsyncMock(return_value=MagicMock(results=[]))
 
     async def failing_retrieve(query: str, context: QueryContext, **kwargs: object) -> HandlerResult:
@@ -501,18 +485,16 @@ async def test_execute_error_in_one_does_not_block_others(
     assert answers["Q_also_ok"] == "Answer to Q_also_ok"
 
 
-@patch("app.services.router.sub_query_executor.Config")
-@patch("app.services.router.sub_query_executor.LLMConfig")
+@patch("app.services.router.sub_query_executor.current_settings")
 @patch("app.services.router.sub_query_executor.ResultAggregator")
 async def test_execute_single_subquery_fast_path(
     mock_aggregator_class: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_internal_handler: MagicMock,
 ) -> None:
     """Single sub-query takes the fast path (no asyncio.gather)."""
-    mock_config_class.return_value.router_parallel_execution = False
+    mock_config_class.return_value.hub.router_parallel_execution = False
     mock_aggregator_class.return_value.aggregate = AsyncMock(return_value=MagicMock(results=[]))
     mock_internal_handler.retrieve = AsyncMock(return_value=_make_handler_result("Only answer"))
 
@@ -526,18 +508,16 @@ async def test_execute_single_subquery_fast_path(
     assert result.results[0].answer == "Only answer"
 
 
-@patch("app.services.router.sub_query_executor.Config")
-@patch("app.services.router.sub_query_executor.LLMConfig")
+@patch("app.services.router.sub_query_executor.current_settings")
 @patch("app.services.router.sub_query_executor.ResultAggregator")
 async def test_execute_clears_dependencies_and_runs_all_in_parallel(
     mock_aggregator_class: MagicMock,
-    mock_llm_config: MagicMock,
     mock_config_class: MagicMock,
     mock_context: QueryContext,
     mock_internal_handler: MagicMock,
 ) -> None:
     """Dependencies emitted by the LLM are cleared — all sub-queries run in one parallel layer."""
-    mock_config_class.return_value.router_parallel_execution = False
+    mock_config_class.return_value.hub.router_parallel_execution = False
     mock_aggregator_class.return_value.aggregate = AsyncMock(return_value=MagicMock(results=[]))
 
     mock_internal_handler.retrieve = AsyncMock(

@@ -44,10 +44,15 @@ class PlatformStatisticsService
       hubs: Hub.count,
       sources: Source.count,
       conversations: Conversation.count,
+      end_user_conversations: Conversation.not_internal.count,
+      internal_conversations: Conversation.internal.count,
       users: User.count,
       external_users: ExternalUser.count,
       documents: Document.count,
-      messages: Message.count
+      messages: Message.count,
+      end_user_messages: Message.from_end_users.count,
+      chatbot_messages: Message.outgoing.where(conversation: Conversation.not_internal).count,
+      internal_messages: Message.where(conversation: Conversation.internal).count
     }
   end
 

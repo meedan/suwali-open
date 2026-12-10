@@ -64,24 +64,33 @@ Rails.application.routes.draw do
     get "/admin/export/hubs", to: "admin#export_hubs"
     get "/admin/export/message-reports", to: "admin#export_message_reports"
     get "/admin/message-reports", to: "admin#message_reports"
+    get "/admin/message-reports/by-hub", to: "admin#message_reports_by_hub"
     get "/admin/hubs", to: "admin#hubs"
     post "/admin/hubs", to: "admin#create_hub"
+    get "/admin/hubs/churned", to: "admin#churned_hubs"
     get "/admin/hubs/:id", to: "admin#hub_detail"
     patch "/admin/hubs/:id", to: "admin#update_hub"
     delete "/admin/hubs/:id", to: "admin#destroy_hub"
     get "/admin/hubs/:id/memberships", to: "admin#hub_memberships"
+    get "/admin/hubs/:id/invitations", to: "admin#hub_invitations"
     get "/admin/hubs/:id/activity", to: "admin#hub_activity"
     get "/admin/hubs/:id/deleted", to: "admin#deleted_hub_detail"
     get "/admin/statistics", to: "admin#platform_statistics"
+    get "/admin/totals", to: "admin#platform_totals"
     get "/admin/health", to: "admin#health"
+    get "/admin/users", to: "admin#users"
     get "/admin/users/unconfirmed", to: "admin#unconfirmed_users"
     get "/admin/users/no-hub", to: "admin#users_with_no_hub"
     get "/admin/users/inactive", to: "admin#inactive_users"
     get "/admin/users/pending-approval", to: "admin#users_pending_approval"
     get "/admin/users/super-admins", to: "admin#super_admins"
+    get "/admin/users/:id", to: "admin#user_detail", constraints: {id: /\d+/}
+    get "/admin/users/:id/activity", to: "admin#user_activity", constraints: {id: /\d+/}
     delete "/admin/users/:id", to: "admin#destroy_user"
     patch "/admin/users/:id/upgrade-to-write-admin", to: "admin#upgrade_to_write_admin"
     patch "/admin/users/:id/move-to-hub", to: "admin#move_user_to_hub"
+    post "/invitations/lookup", to: "invitations#lookup"
+    post "/invitations/accept", to: "invitations#accept"
     get "/me", to: "users#me"
     patch "/me", to: "users#update"
     patch "/me/password", to: "users#update_password"
@@ -108,6 +117,11 @@ Rails.application.routes.draw do
           delete :leave
         end
       end
+      resources :hub_invitations, only: [:index, :create, :destroy], path: "invitations" do
+        member do
+          post :resend
+        end
+      end
       resources :messaging_integrations, only: [:index], path: "messaging-integrations"
       resources :external_users, only: [:index, :create, :update], path: "external-users"
       resources :external_resources, only: [:index], path: "external-resources"
@@ -118,8 +132,9 @@ Rails.application.routes.draw do
         get "statistics", to: "hubs#statistics"
         get "message-data-source-items-ranking", to: "hubs#message_data_source_items_ranking"
         get "questions-ranking", to: "hubs#questions_ranking"
-        patch "refresh-invite-code", to: "hubs#refresh_invite_code"
+        get "tuning-suggestions", to: "hubs#tuning_suggestions"
         post "preview", to: "hubs#preview"
+        post "tuning-preview", to: "hubs#tuning_preview"
       end
     end
     resources :sources, only: [:show, :create, :update, :destroy] do

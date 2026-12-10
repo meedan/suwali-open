@@ -1,14 +1,8 @@
-.chartsGrid {
-  align-items: start;
+.charts {
   display: flex;
-  flex-flow: row wrap;
+  flex-direction: column;
   gap: 24px;
   margin-top: 8px;
-}
-
-.chartsGrid > * {
-  flex: 1 1 435px;
-  min-width: 0;
 }
 
 .avgTimeCard {
@@ -26,7 +20,7 @@
 }
 
 .deltaFaster strong {
-  color: var(--color-green-33);
+  color: var(--color-positive);
 }
 
 .deltaSlower strong {
@@ -49,14 +43,4 @@
   :global(.recharts-rectangle.recharts-bar-bg) {
     fill: transparent;
   }
-}
-
-/* Caps the legend at a fixed height so all three chart panels stay the same size regardless of
-   how many legend entries a chart has — a longer legend (e.g. Messages) scrolls instead of
-   growing the panel. */
-
-.chartLegend {
-  max-height: 48px;
-  overflow-y: auto;
-  padding-inline-end: 4px;
 }

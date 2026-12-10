@@ -1,6 +1,8 @@
 import type { Scenario } from "@customTypes/external-resource";
 import type { ExternalUser } from "@customTypes/external-user";
-import type { BotAttributes, Hub, JoinableHub } from "@customTypes/hub";
+import type { BotAttributes, Hub, HubTuning, JoinableHub, TuningSuggestions } from "@customTypes/hub";
+import type { HubMembership } from "@customTypes/hub-membership";
+import type { HubInvitation } from "@customTypes/invitation";
 import type { MessageCluster } from "@customTypes/message-cluster";
 import type { MessagingIntegration } from '@customTypes/messaging-integration';
 import type { PaginationMetadata } from "@customTypes/pagination-metadata";
@@ -12,15 +14,6 @@ import { API_BASE_URL, getAuthToken, HttpError, NetworkLayer } from "@root/Netwo
 export const fetchHub = async (hubId: number | string): Promise<Hub> => {
   const response = await NetworkLayer.get<Hub>(`/hubs/${hubId}`);
   return response.data;
-};
-
-type HubMembership = {
-  id: number;
-  hub_id: number;
-  user_id: number;
-  role: string;
-  approved: boolean;
-  user: User;
 };
 
 export const fetchHubEditors = async (hubId: number | string): Promise<HubMembership[]> => {
@@ -206,11 +199,6 @@ export const updateProfile = async ({
   return data;
 };
 
-export const updateInviteCode = async (hubId: number | string) => {
-  const response = await NetworkLayer.patch<Hub>(`/hubs/${hubId}/refresh-invite-code`, {});
-  return response.data;
-};
-
 type RemoveEditorResponse = {
   message: string;
 };
@@ -220,10 +208,30 @@ export const removeEditor = async (hubId: number | string, membershipId: number 
   return response.data;
 };
 
+export const fetchHubInvitations = async (hubId: number | string): Promise<HubInvitation[]> => {
+  const response = await NetworkLayer.get<HubInvitation[]>(`/hubs/${hubId}/invitations`);
+  return response.data;
+};
+
+// Inviting an email that already has a pending invitation sends it a fresh link
+export const inviteToHub = async (hubId: number | string, email: string, role: HubMembership['role']): Promise<HubInvitation> => {
+  const response = await NetworkLayer.post<HubInvitation>(`/hubs/${hubId}/invitations`, { invitation: { email, role } });
+  return response.data;
+};
+
+export const resendHubInvitation = async (hubId: number | string, invitationId: number): Promise<HubInvitation> => {
+  const response = await NetworkLayer.post<HubInvitation>(`/hubs/${hubId}/invitations/${invitationId}/resend`, {});
+  return response.data;
+};
+
+export const removeHubInvitation = async (hubId: number | string, invitationId: number): Promise<void> => {
+  await NetworkLayer.delete(`/hubs/${hubId}/invitations/${invitationId}`);
+};
+
 export const updateMembershipRole = async (
   hubId: number | string,
   membershipId: number | string,
-  role: 'admin' | 'editor',
+  role: HubMembership['role'],
 ): Promise<HubMembership> => {
   const response = await NetworkLayer.patch<HubMembership>(`/hubs/${hubId}/memberships/${membershipId}`, {
     hub_membership: {
@@ -290,6 +298,23 @@ export const updateBotAttributes = async (
       bot_attributes: botAttributes
     }
   });
+  return response.data;
+};
+
+export const updateHubTuning = async (
+  hubId: number | string,
+  tuning: HubTuning,
+): Promise<Hub> => {
+  const response = await NetworkLayer.patch<Hub>(`/hubs/${hubId}`, {
+    hub: {
+      tuning,
+    },
+  });
+  return response.data;
+};
+
+export const fetchTuningSuggestions = async (hubId: number | string): Promise<TuningSuggestions> => {
+  const response = await NetworkLayer.get<TuningSuggestions>(`/hubs/${hubId}/tuning-suggestions`);
   return response.data;
 };
 

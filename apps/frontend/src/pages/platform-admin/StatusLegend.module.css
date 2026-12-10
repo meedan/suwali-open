@@ -24,7 +24,7 @@
   background-color: var(--color-green-10);
 
   svg {
-    color: var(--color-green-33);
+    color: var(--color-positive);
   }
 }
 
@@ -32,7 +32,7 @@
   background-color: var(--color-yellow-10);
 
   svg {
-    color: var(--color-yellow-38);
+    color: var(--color-neutral);
   }
 }
 
@@ -40,6 +40,6 @@
   background-color: var(--color-pink-10);
 
   svg {
-    color: var(--color-pink-53);
+    color: var(--color-negative);
   }
 }

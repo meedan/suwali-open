@@ -24,7 +24,7 @@
   .connected,
   .pending {
     align-items: start;
-    border: solid 2px var(--color-green-33);
+    border: solid 2px var(--color-positive);
     border-radius: var(--border-radius-8);
     display: flex;
     flex-flow: column nowrap;
@@ -40,7 +40,7 @@
       gap: 3px;
 
       svg {
-        color: var(--color-green-33);
+        color: var(--color-positive);
         font-size: var(--icon-size-18);
       }
 
@@ -177,18 +177,18 @@
   }
 
   .green {
-    border-color: var(--color-green-33);
-    color: var(--color-green-33);
+    border-color: var(--color-positive);
+    color: var(--color-positive);
   }
 
   .yellow {
-    border-color: var(--color-yellow-69);
-    color: var(--color-yellow-69);
+    border-color: var(--color-neutral);
+    color: var(--color-neutral);
   }
 
   .pink {
-    border-color: var(--color-pink-53);
-    color: var(--color-pink-53);
+    border-color: var(--color-negative);
+    color: var(--color-negative);
   }
 
   .templateInfoIcon {

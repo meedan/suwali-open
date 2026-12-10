@@ -4,8 +4,8 @@ RSpec.describe "Hubs API", type: :request do
   let!(:user) { create(:user) }
   let!(:other_user) { create(:user, email: Faker::Internet.email) }
   let(:headers) { auth_headers_for(user) }
-  let!(:hub) { create(:hub, plan: :free, users: [user], invite_code: "HUBTST", name: "Test Hub") }
-  let!(:other_hub) { create(:hub, users: [other_user], invite_code: "OTHERHUB", name: "Other Hub") }
+  let!(:hub) { create(:hub, plan: :free, users: [user], name: "Test Hub") }
+  let!(:other_hub) { create(:hub, users: [other_user], name: "Other Hub") }
 
   context "when showing a hub" do
     it "returns hub details if user has access" do
@@ -14,7 +14,7 @@ RSpec.describe "Hubs API", type: :request do
       json = JSON.parse(response.body)
       expect(json["id"]).to eq(hub.id)
       expect(json["name"]).to eq("Test Hub")
-      expect(json["invite_code"]).to eq("HUBTST")
+      expect(json).not_to have_key("invite_code")
     end
 
     it "returns not found if user is not part of the hub" do
@@ -135,7 +135,7 @@ RSpec.describe "Hubs API", type: :request do
       }, headers: headers
       expect(response).to have_http_status(:forbidden)
       json = JSON.parse(response.body)
-      expect(json["error"]).to eq("You're not allowed to perform this operation")
+      expect(json["error"]).to eq(I18n.t(:error_permission))
       expect(hub.reload.name).to eq("Test Hub")
     end
 
@@ -189,45 +189,6 @@ RSpec.describe "Hubs API", type: :request do
     end
   end
 
-  context "when refreshing invite code" do
-    it "generates new invite code successfully when user is admin" do
-      hub.hub_memberships.find_by(user: user).update!(role: :admin)
-      old_invite_code = hub.invite_code
-      patch "/api/hubs/#{hub.id}/refresh-invite-code", headers: headers
-      expect(response).to have_http_status(:ok)
-      json = JSON.parse(response.body)
-      expect(json["invite_code"]).not_to eq(old_invite_code)
-      expect(json["invite_code"]).not_to be_nil
-      expect(hub.reload.invite_code).to eq(json["invite_code"])
-    end
-
-    it "forbids refresh when user is editor" do
-      hub.hub_memberships.find_by(user: user).update!(role: :editor)
-      old_invite_code = hub.invite_code
-      patch "/api/hubs/#{hub.id}/refresh-invite-code", headers: headers
-      expect(response).to have_http_status(:forbidden)
-      json = JSON.parse(response.body)
-      expect(json["error"]).to eq("You're not allowed to perform this operation")
-      expect(hub.reload.invite_code).to eq(old_invite_code)
-    end
-
-    it "returns not found if user is not part of the hub" do
-      another_user = create(:user, email: Faker::Internet.email)
-      other_headers = auth_headers_for(another_user)
-      old_invite_code = hub.invite_code
-      patch "/api/hubs/#{hub.id}/refresh-invite-code", headers: other_headers
-      expect(response).to have_http_status(:not_found)
-      json = JSON.parse(response.body)
-      expect(json["error"]).to eq(I18n.t(:error_not_found))
-      expect(hub.reload.invite_code).to eq(old_invite_code)
-    end
-
-    it "returns not found for non-existent hub" do
-      patch "/api/hubs/999999/refresh-invite-code", headers: headers
-      expect(response).to have_http_status(:not_found)
-    end
-  end
-
   context "when updating bot_attributes" do
     it "updates bot_attributes with valid parameters" do
       patch "/api/hubs/#{hub.id}", params: {
@@ -253,6 +214,21 @@ RSpec.describe "Hubs API", type: :request do
       expect(response).to have_http_status(:ok)
       json = JSON.parse(response.body)
       expect(json["bot_attributes"]["name"]).to eq("TestBot")
+    end
+  end
+
+  context "when updating tuning" do
+    it "merges the keys sent into the existing tuning" do
+      hub.update!(tuning: {"election_guardrails" => true, "required_context" => ["location"]})
+      patch "/api/hubs/#{hub.id}", params: {hub: {tuning: {recency_first: true, required_context: [], recency_window_days: 90, max_content_age_days: 730, answer_length: "short"}}}, headers: headers, as: :json
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)["tuning"]).to eq({"election_guardrails" => true, "recency_first" => true, "required_context" => [], "recency_window_days" => 90, "max_content_age_days" => 730, "answer_length" => "short"})
+    end
+
+    it "rejects a value of the wrong type" do
+      patch "/api/hubs/#{hub.id}", params: {hub: {tuning: {recency_first: "true"}}}, headers: headers, as: :json
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(hub.reload.tuning).to eq({})
     end
   end
 
@@ -359,7 +335,6 @@ RSpec.describe "Hubs API", type: :request do
       expect(response).to have_http_status(:created)
       json = JSON.parse(response.body)
       expect(json["name"]).to eq("New Hub")
-      expect(json["invite_code"]).to be_present
       expect(json["contribution_code"]).to be_present
       expect(json["plan"]).to eq("free")
     end
@@ -622,7 +597,6 @@ describe "Hubs API" do
           expect(response).to have_http_status(:created)
           json = JSON.parse(response.body)
           expect(json["name"]).to eq("My New Hub")
-          expect(json["invite_code"]).to be_present
         end
       end
 
@@ -704,6 +678,10 @@ describe "Hubs API" do
 
     patch "Updates a hub" do
       tags "Hub"
+      description "Hub admins update tuning with a JSON body instead, so values keep their types: " \
+        '{"hub": {"tuning": {"recency_first": true, "election_guardrails": false, "required_context": ["location"], ' \
+        '"recency_window_days": 90, "max_content_age_days": 730, "answer_length": "short"}}}. Keys left out keep their values; null unsets ' \
+        "recency_window_days and max_content_age_days."
       consumes "multipart/form-data"
       security [bearerAuth: []]
       parameter name: :id, in: :path, type: :string, description: "Hub ID"
@@ -779,61 +757,6 @@ describe "Hubs API" do
         let(:hub) { {name: ""} }
         run_test! do |response|
           expect(response).to have_http_status(:unprocessable_content)
-        end
-      end
-    end
-  end
-
-  path "/api/hubs/{id}/refresh-invite-code" do
-    patch "Refreshes the invite code of a hub" do
-      tags "Hub"
-      consumes "application/json"
-      security [bearerAuth: []]
-      parameter name: :id, in: :path, type: :string, description: "Hub ID"
-
-      response "200", "Invite code refreshed" do
-        let!(:user) { create(:user) }
-        let!(:existing_hub) { create(:hub, users: [user]) }
-        let(:Authorization) do
-          token, _ = Warden::JWTAuth::UserEncoder.new.call(user, :user, nil)
-          "Bearer #{token}"
-        end
-        let(:id) { existing_hub.id }
-        run_test! do |response|
-          expect(response).to have_http_status(:ok)
-        end
-      end
-
-      response "401", "Unauthorized" do
-        let(:Authorization) { nil }
-        let(:id) { 1 }
-        run_test! do |response|
-          expect(response).to have_http_status(:unauthorized)
-        end
-      end
-
-      response "404", "Not found (no membership)" do
-        let!(:user) { create(:user) }
-        let!(:existing_hub) { create(:hub) }
-        let(:Authorization) do
-          token, _ = Warden::JWTAuth::UserEncoder.new.call(user, :user, nil)
-          "Bearer #{token}"
-        end
-        let(:id) { existing_hub.id }
-        run_test! do |response|
-          expect(response).to have_http_status(:not_found)
-        end
-      end
-
-      response "404", "Hub not found" do
-        let!(:user) { create(:user) }
-        let(:Authorization) do
-          token, _ = Warden::JWTAuth::UserEncoder.new.call(user, :user, nil)
-          "Bearer #{token}"
-        end
-        let(:id) { 999999 }
-        run_test! do |response|
-          expect(response).to have_http_status(:not_found)
         end
       end
     end
@@ -1022,7 +945,7 @@ describe "Hubs API" do
       latest_bucket = Time.now.beginning_of_week
       topic = create(:topic, hub: hub, name: "Deepfake detection")
       create(:topic_subscription, topic: topic, external_user: create(:external_user, hub: hub))
-      document = create(:document, source: create(:source, hub: hub, source_type: :rss_feed))
+      document = create(:document, :with_public_url, source: create(:source, hub: hub))
       create(:topic_item, topic: topic, item: document, created_at: latest_bucket + 1.hour)
 
       get "/api/hubs/#{hub.id}/statistics?fields=subscribed_topics&group_by=week&from=#{from.iso8601}&to=#{Time.now.iso8601}", headers: headers
@@ -1100,6 +1023,55 @@ describe "Hubs API" do
         let(:id) { 999999 }
         run_test! do |response|
           expect(response).to have_http_status(:not_found)
+        end
+      end
+    end
+  end
+
+  path "/api/hubs/{id}/tuning-suggestions" do
+    get "Returns the suggested tuning of a hub, with its reasons and documents per month" do
+      tags "Hub"
+      consumes "application/json"
+      security [bearerAuth: []]
+
+      parameter name: :id, in: :path, type: :string, description: "Hub ID"
+
+      response "200", "Tuning suggestions" do
+        let!(:user) { create(:user) }
+        let!(:hub) { create(:hub, users: [user]) }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(user, :user, nil)
+          "Bearer #{token}"
+        end
+        let(:id) { hub.id }
+
+        run_test! do |response|
+          expect(response.parsed_body.keys).to match_array(%w[checked_at period_days answers_count thresholds recency_first
+            recency_window_days max_content_age_days answer_length documents_by_month undated_documents_count])
+        end
+      end
+
+      response "403", "Not a hub admin" do
+        let!(:admin) { create(:user) }
+        let!(:user) { create(:user) }
+        let!(:hub) { create(:hub, users: [admin, user]) }
+        let(:Authorization) do
+          token, _ = Warden::JWTAuth::UserEncoder.new.call(user, :user, nil)
+          "Bearer #{token}"
+        end
+        let(:id) { hub.id }
+        before { hub.hub_memberships.find_by(user: user).update!(role: :editor) }
+
+        run_test! do |response|
+          expect(response).to have_http_status(:forbidden)
+        end
+      end
+
+      response "401", "Unauthorized" do
+        let(:Authorization) { nil }
+        let(:id) { 1 }
+        run_test! do |response|
+          expect(response).to have_http_status(:unauthorized)
         end
       end
     end
@@ -1271,6 +1243,86 @@ describe "Hubs API" do
         run_test! do |response|
           expect(response).to have_http_status(:unprocessable_content)
         end
+      end
+    end
+  end
+
+  path "/api/hubs/{id}/tuning-preview" do
+    post "Answers a question with the hub's tuning, optionally overridden by unsaved values; nothing is saved" do
+      tags "Hub"
+      consumes "application/json"
+      produces "application/json"
+      security [bearerAuth: []]
+
+      parameter name: :id, in: :path, type: :string, description: "Hub ID"
+      parameter name: :body, in: :body, schema: {
+        type: :object,
+        properties: {
+          question: {type: :string},
+          tuning: {type: :object, description: "Tuning keys to preview instead of the saved ones; omitted keys keep their saved values"}
+        },
+        required: ["question"]
+      }
+
+      let!(:user) { create(:user) }
+      let!(:hub) { create(:hub, users: [user], tuning: {"recency_first" => true}) }
+      let(:Authorization) do
+        token, _ = Warden::JWTAuth::UserEncoder.new.call(user, :user, nil)
+        "Bearer #{token}"
+      end
+      let(:id) { hub.id }
+
+      response "200", "Answer generated with the unsaved tuning" do
+        let(:body) { {question: "What happened today?", tuning: {answer_length: "short"}} }
+
+        before { allow(KnowledgeService).to receive(:chat_preview).and_return({"answer" => "An answer."}) }
+
+        run_test! do |response|
+          expect(response.parsed_body).to eq("answer" => "An answer.")
+          expect(KnowledgeService).to have_received(:chat_preview)
+            .with(hub.id, "What happened today?", anything, hash_including("recency_first" => true, "answer_length" => "short"))
+          expect(hub.reload.tuning).to eq("recency_first" => true)
+        end
+      end
+
+      response "400", "Knowledge Service failed" do
+        let(:body) { {question: "What happened today?"} }
+
+        before { allow(KnowledgeService).to receive(:chat_preview).and_raise(KnowledgeService::Error, "Service unavailable") }
+
+        run_test! do |response|
+          expect(response.parsed_body["error"]).to eq("Service unavailable")
+        end
+      end
+
+      response "422", "Blank question or invalid tuning" do
+        before { allow(KnowledgeService).to receive(:chat_preview) }
+
+        context "with a blank question" do
+          let(:body) { {question: "  "} }
+
+          run_test! do |response|
+            expect(response.parsed_body["errors"]).to eq([I18n.t(:error_question_blank)])
+            expect(KnowledgeService).not_to have_received(:chat_preview)
+          end
+        end
+
+        context "with invalid tuning" do
+          let(:body) { {question: "What happened today?", tuning: {answer_length: "medium"}} }
+
+          run_test! do |response|
+            expect(response.parsed_body["errors"]).to eq([I18n.t(:error_hub_invalid_tuning_answer_length, lengths: Hub::ANSWER_LENGTHS.join(", "))])
+            expect(KnowledgeService).not_to have_received(:chat_preview)
+          end
+        end
+      end
+
+      response "403", "Not a hub admin" do
+        let(:body) { {question: "What happened today?"} }
+
+        before { hub.hub_memberships.find_by(user: user).update!(role: :editor) }
+
+        run_test!
       end
     end
   end

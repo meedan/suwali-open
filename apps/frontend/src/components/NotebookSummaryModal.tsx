@@ -89,6 +89,8 @@ const NotebookSummaryModal = ({
   const summaryGenerationOngoing = isPendingAiSummary(notebook);
   const showEmptyState = loaded && !summaryGenerationOngoing && !notebook.ai_summary && !canBeSummarized;
   const showStaleSummaryWarning = loaded && !summaryGenerationOngoing && Boolean(notebook.ai_summary) && !canBeSummarized;
+  const showUnpublishedNotebookWarning = loaded && !summaryGenerationOngoing && Boolean(notebook.ai_summary) && canBeSummarized &&
+    Boolean(notebook.summary_stale);
   const regenerateDisabled = !loaded || summaryGenerationOngoing || !canBeSummarized;
 
   return (
@@ -181,6 +183,19 @@ const NotebookSummaryModal = ({
                   id="notebookSummaryPanel.summaryStale"
                   defaultMessage="Summary regeneration unavailable: one or more items in this notebook can’t be summarized. This summary may be out of date."
                   description="Shown above an existing AI summary when the notebook can no longer be regenerated because an item has no text to summarize"
+                />
+              }
+            />
+          }
+          {showUnpublishedNotebookWarning &&
+            <HintBox
+              className={styles.staleSummaryWarning}
+              type="warning"
+              body={
+                <FormattedMessage
+                  id="notebookSummaryPanel.summaryMentionsUnpublishedNotebook"
+                  defaultMessage="Someone unpublished a notebook included in this one. This summary may still mention it until you regenerate it."
+                  description="Shown above an existing AI summary when a notebook included in this one was unpublished after the summary was generated"
                 />
               }
             />

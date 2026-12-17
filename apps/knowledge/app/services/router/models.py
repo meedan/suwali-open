@@ -105,6 +105,8 @@ class ClassificationResult(BaseModel):
     # ISO 15924 script the message was written in, None on heuristic and fallback paths.
     # a language code alone cannot express romanized hindi, so script travels as its own field.
     message_script: str | None = None
+    # a hub lookup's name; only ever set on a question
+    live_lookup: str | None = None
 
 
 class AggregatedResult(BaseModel):

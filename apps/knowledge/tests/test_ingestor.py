@@ -394,10 +394,15 @@ def test_init_pipeline_openai_extract_uses_ingestion_timeout(
 
 
 @pytest.mark.parametrize(
-    ("model", "expected_params"),
+    ("model", "reasoning_effort", "expected_params"),
     [
-        ("gpt-4o-mini", {"response_format": {"type": "json_object"}, "temperature": 0.0}),
-        ("gpt-6-luna", {"response_format": {"type": "json_object"}, "reasoning_effort": "low"}),
+        ("gpt-4o-mini", None, {"response_format": {"type": "json_object"}, "temperature": 0.0}),
+        ("gpt-6-luna", None, {"response_format": {"type": "json_object"}, "reasoning_effort": "low"}),
+        (
+            "gpt-6-luna",
+            "none",
+            {"response_format": {"type": "json_object"}, "reasoning_effort": "none", "temperature": 0.0},
+        ),
     ],
 )
 @patch("app.services.ingestor.load_settings")
@@ -416,6 +421,7 @@ def test_init_pipeline_openai_extract_params_follow_the_model(
     mock_resolve: MagicMock,
     mock_load_settings: MagicMock,
     model: str,
+    reasoning_effort: str | None,
     expected_params: dict[str, Any],
 ) -> None:
     from app.core.llm_config import LLMProfile
@@ -425,7 +431,9 @@ def test_init_pipeline_openai_extract_params_follow_the_model(
     mock_neo4j_client.return_value.get_driver.return_value = MagicMock()
     mock_get_text_splitter.return_value = MagicMock()
     mock_load_settings.return_value = make_settings(
-        llm=make_llm_config(llm_ingestor_extract=LLMProfile(model=model, temperature=0.0))
+        llm=make_llm_config(
+            llm_ingestor_extract=LLMProfile(model=model, temperature=0.0, reasoning_effort=reasoning_effort)
+        )
     )
 
     ingestor = Ingestor(1, "doc1", "file.txt", "")

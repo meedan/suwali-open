@@ -11,6 +11,12 @@ class MessagingIntegration < ApplicationRecord
     super.merge({"platform" => platform}).except("credentials", :credentials, "settings", :settings)
   end
 
+  # Seeds mark their integrations with fake credentials; in development their provider status reads are faked
+  # instead of sent. An integration connected for real never has the marker.
+  def seeded_in_development?
+    Rails.env.development? && get_credential(:seeded).present?
+  end
+
   def get_credential(key)
     credentials.to_h.with_indifferent_access[key.to_sym]
   end

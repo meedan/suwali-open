@@ -1,0 +1,12 @@
+# inactive_days dates each account: created a week before it was last active
+- name: Mei Lin Tan
+  email: canceled-admin@example.org
+  password: xyz123@@
+  password_confirmation: xyz123@@
+  admin: true
+  inactive_days: 20
+- name: Ravi Menon
+  email: canceled-editor@example.org
+  password: xyz123@@
+  password_confirmation: xyz123@@
+  inactive_days: 60

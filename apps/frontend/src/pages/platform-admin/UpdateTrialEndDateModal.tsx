@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { defineMessages, FormattedMessage, useIntl } from 'react-intl';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { toDateInputValue } from '@helpers/platform-admin';
+import { toDateInputValue } from '@helpers/dates';
 
 import { updateAdminHub } from '@services/AdminService';
 

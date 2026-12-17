@@ -26,7 +26,12 @@ from pydantic import ValidationError
 
 from app.core.context import current_hub_id
 from app.core.logging import publish_metric
-from app.core.output_parsing import TruncatedCompletionError, strip_reasoning, truncated_finish_reason
+from app.core.output_parsing import (
+    TruncatedCompletionError,
+    completion_usage,
+    strip_reasoning,
+    truncated_finish_reason,
+)
 
 T = TypeVar("T")
 
@@ -64,7 +69,9 @@ def is_retryable_llm_output_error(exc: BaseException) -> bool:
     return False
 
 
-def _truncation_guard(*, reject: bool, truncated_reason: list[str | None]) -> RunnableLambda[BaseMessage, BaseMessage]:
+def _truncation_guard(
+    *, reject: bool, truncated_reason: list[str | None], component: str
+) -> RunnableLambda[BaseMessage, BaseMessage]:
     # LangChain copies ContextVars around each step, so a mutable slot is how the
     # retry wrapper learns that this attempt hit a token limit.
     def _guard(message: BaseMessage) -> BaseMessage:
@@ -72,6 +79,8 @@ def _truncation_guard(*, reject: bool, truncated_reason: list[str | None]) -> Ru
         if reason is None:
             return message
         truncated_reason[0] = reason
+        logger.warning(f"{component} completion truncated (finish_reason={reason}, {completion_usage(message)})")
+        publish_metric("llm.truncated", 1, unit="Count", hub_id=current_hub_id.get())
         if reject:
             raise TruncatedCompletionError(f"LLM completion truncated by token limit (finish_reason={reason})")
         return message
@@ -87,11 +96,16 @@ def structured_output_chain(
     extra_after_strip: Sequence[Any] = (),
     reject_truncated: bool = True,
     truncated_reason: list[str | None] | None = None,
+    component: str = "LLM",
 ) -> Any:
     """prompt | model | truncation_guard | strip_reasoning | *extra_after_strip | parser."""
     reason_slot = truncated_reason if truncated_reason is not None else [None]
     head = prompt | model if prompt is not None else model
-    chain = head | _truncation_guard(reject=reject_truncated, truncated_reason=reason_slot) | strip_reasoning
+    chain = (
+        head
+        | _truncation_guard(reject=reject_truncated, truncated_reason=reason_slot, component=component)
+        | strip_reasoning
+    )
     for step in extra_after_strip:
         chain = chain | step
     return chain | parser
@@ -110,6 +124,7 @@ def _build_retry_chain(
     prompt: Any | None,
     extra_after_strip: Sequence[Any],
     reject_truncated: bool,
+    component: str,
 ) -> tuple[Any, list[str | None]]:
     truncated_reason: list[str | None] = [None]
     chain = structured_output_chain(
@@ -119,6 +134,7 @@ def _build_retry_chain(
         extra_after_strip=extra_after_strip,
         reject_truncated=reject_truncated,
         truncated_reason=truncated_reason,
+        component=component,
     )
     return chain, truncated_reason
 
@@ -208,6 +224,7 @@ def invoke_with_output_retry(
         prompt=prompt,
         extra_after_strip=extra_after_strip,
         reject_truncated=reject_truncated,
+        component=component,
     )
 
     def _invoke() -> Any:
@@ -234,6 +251,7 @@ async def ainvoke_with_output_retry(
         prompt=prompt,
         extra_after_strip=extra_after_strip,
         reject_truncated=reject_truncated,
+        component=component,
     )
 
     async def _ainvoke() -> Any:

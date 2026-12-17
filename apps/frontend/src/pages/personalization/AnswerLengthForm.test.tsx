@@ -16,6 +16,11 @@ vi.mock('@services/HubService', () => ({
   updateHubTuning: vi.fn(),
 }));
 
+// The preview has its own tests; here only the unsaved tuning each form hands it matters
+vi.mock('./TuningPreview', () => ({
+  default: ({ tuning }: { tuning: object }) => <output aria-label="Preview tuning">{JSON.stringify(tuning)}</output>,
+}));
+
 const smsNotConnected = buildTuningSuggestions();
 const smsConnected = buildTuningSuggestions({ answer_length: { value: 'short', reasons: [{ code: 'sms_connected' }] } });
 
@@ -95,6 +100,17 @@ describe('AnswerLengthForm', () => {
 
     expect(screen.getByRole('radio', { name: /Short/ })).toBeChecked();
     expect(saveButton()).toBeEnabled();
+    expect(updateHubTuning).not.toHaveBeenCalled();
+  });
+
+  it('previews answers with the selected length before it is saved', () => {
+    renderForm({ tuning: {} }, smsNotConnected);
+
+    expect(screen.getByRole('status', { name: 'Preview tuning' })).toHaveTextContent('{"answer_length":"long"}');
+
+    fireEvent.click(screen.getByRole('radio', { name: /Short/ }));
+
+    expect(screen.getByRole('status', { name: 'Preview tuning' })).toHaveTextContent('{"answer_length":"short"}');
     expect(updateHubTuning).not.toHaveBeenCalled();
   });
 

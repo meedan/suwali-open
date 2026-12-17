@@ -36,16 +36,22 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    # host user, so files written to the bind-mounted checkout stay owned by whoever ran the tests
+    user: "${HOST_UID:-999}:${HOST_GID:-999}"
     networks:
       - dev
     environment:
+      # the host uid has no passwd entry in the image, so set what libraries would look up there
+      HOME: /tmp
+      USER: test-runner
       PYTHONDONTWRITEBYTECODE: 1
       BASE_URL: http://knowledge:8000
       RQ_BASE_URL: http://rq_worker:8001
     env_file:
       - .env
       - .env.integration
-    command: sh -c "pytest -m '${PYTEST_MARKER:-integration and not benchmark}' -vvv --tb=short --color=yes --cache-clear"
+    # $$ reaches the container shell as $, the fallback keeps a bare `compose run test-runner` working
+    command: sh -c "export TEST_RUN_ID=$${TEST_RUN_ID:-$$(date -u +%Y%m%d_%H%M%S)} && pytest -m '${PYTEST_MARKER:-integration and not benchmark}' -vvv --tb=short --color=yes --cache-clear --junitxml=test-logs/junit_$${TEST_RUN_ID}.xml"
     depends_on:
       knowledge:
         condition: service_healthy

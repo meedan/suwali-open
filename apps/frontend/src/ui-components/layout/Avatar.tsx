@@ -17,6 +17,8 @@ type AvatarProps = {
   /** A person's initial falls back to their email address when they have no name */
   email?: string;
   className?: string;
+  /** Drops the native name tooltip, for when the name is already shown or in a tooltip */
+  hideTitle?: boolean;
 };
 
 const fallbackFor = (kind: AvatarProps['kind'], name?: string, email?: string) => {
@@ -32,6 +34,7 @@ const Avatar = ({
   name,
   email,
   className,
+  hideTitle = false,
 }: AvatarProps) => (
   <RadixAvatar.Root
     className={clsx(
@@ -48,7 +51,7 @@ const Avatar = ({
       },
       className,
     )}
-    title={name}
+    title={hideTitle ? undefined : name}
   >
     <RadixAvatar.Image src={picture ?? undefined} alt={name} />
     <RadixAvatar.Fallback className={styles.fallback}>

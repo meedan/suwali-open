@@ -123,7 +123,8 @@ class KnowledgeServiceWorker
       personalization,
       hub.topic_names,
       message.conversation.context_for_knowledge_service,
-      hub.knowledge_tuning
+      hub.knowledge_tuning,
+      hub.live_lookups_for_knowledge_service
     )
     # Answer arrives via callback to KnowledgeServiceCallbacksController#update_chat_status
   end

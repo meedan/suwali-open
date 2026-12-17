@@ -27,7 +27,7 @@ from app.core.context_notes import LOCATION, notes_of_type
 from app.core.llm_config import create_chat_model
 from app.core.logging import publish_metric
 from app.core.output_parsing import strip_citation_markers
-from app.core.settings import load_settings
+from app.core.settings import Settings, load_settings
 from app.models.chat import (
     AddContextNote,
     ChatRequest,
@@ -44,11 +44,13 @@ from app.models.chat import (
     Role,
     ScenarioType,
 )
+from app.models.live_lookup import LiveLookupConfig
 from app.services import directive_gate, language
 from app.services.answer_judge import AnswerJudge
 from app.services.context_extractor import ContextExtraction, ConversationContextExtractor, note_place_parts
 from app.services.document import normalize_stored_topics
 from app.services.language import CHAT_MESSAGE_PREVIEW, LANGUAGE_NAMES
+from app.services.live_lookup_retriever import strip_live_lookup_refs
 from app.services.neo4j_timing import neo4j_stage
 from app.services.personalization import (
     NEUTRAL_VOICE_INSTRUCTION,
@@ -67,6 +69,11 @@ from app.services.router.classifier_decomposer import UnifiedClassifierDecompose
 from app.services.router.decomposer import QueryDecomposer
 from app.services.router.handler import KnowledgeHandler
 from app.services.router.internal_handler import InternalKBHandler
+from app.services.router.live_lookup_step import (
+    LiveLookupStepResult,
+    resumed_live_lookup_chat,
+    run_picked_live_lookup,
+)
 from app.services.router.models import (
     ClassificationResult,
     DecompositionResult,
@@ -171,6 +178,92 @@ async def _backfill_language(metadata: Metadata, answer: str, chat: ChatRequest)
 
     metadata.language = answer_lang
     logger.debug(f"Backfilled language from answer: {answer_lang}")
+
+
+async def _enforce_reply_language(
+    answer: str,
+    reply_lang: str | None,
+    messages: list[tuple[str, str]],
+    llm: BaseChatModel | Runnable[LanguageModelInput, BaseMessage],
+) -> str:
+    """Detect-and-rewrite gate for lightweight replies (greetings, role descriptions, scenarios).
+
+    These prompts carry the hub-admin persona in the same system message as the language
+    instruction, and small models demonstrably obey a description like "respond in X only"
+    over that instruction — prompt wording alone does not hold. Exemptions and the
+    detect/compare decision are shared with language.enforce_language_standalone, the
+    gate the RAG answer and /preview paths use. The rewrite here replays the
+    conversation, which is why only the decision is shared.
+    """
+    detected = await language.reply_language_violation(answer, reply_lang)
+    if detected is None:
+        return answer
+
+    logger.warning(f"Lightweight reply came back in {detected!r} instead of {reply_lang!r}; rewriting")
+    retry_messages: list[tuple[str, str]] = [
+        *messages,
+        ("assistant", answer),
+        (
+            "user",
+            f"Rewrite your reply in the language with the following ISO 639-1 code: {reply_lang}. "
+            "Keep the same meaning and tone. Output only the rewritten reply.",
+        ),
+    ]
+    try:
+        response = await llm.ainvoke(retry_messages)
+        return str(response.content).strip()
+    except Exception as e:
+        logger.opt(exception=sys.exc_info()).warning(f"Reply language rewrite failed: {e}")
+        return answer
+
+
+async def role_description_reply(chat: ChatRequest, lang: str | None, settings: Settings) -> str:
+    """Reply to an identity/capability question from the persona alone; chat and /preview both use it."""
+    role_resources = resources_for_scenario(chat.personalization, "role_description")
+    persona_prompt, persona_in_scope = _scenario_persona(chat.personalization, role_resources)
+
+    system_parts: list[str] = [persona_prompt]
+
+    system_parts.append(
+        "The user is asking who you are, what you can do, or what they can ask about. "
+        "Warmly and briefly describe your identity, purpose, and the kinds of topics or questions you can help "
+        "with, based on your name and description above. Do not refuse, and do not discuss your internal sources, "
+        "data, or reasoning. 2-4 sentences."
+    )
+    system_parts.append(PLAIN_TEXT_ONLY_INSTRUCTION)
+
+    reply_lang = _reply_language(chat, lang)
+    system_parts.extend(language.reply_language_instructions(reply_lang))
+
+    messages: list[tuple[str, str]] = [("system", "\n\n".join(system_parts))]
+
+    if chat.history:
+        messages.extend((msg.role.value, msg.content) for msg in chat.history[-4:])
+
+    messages.append(("user", chat.message))
+
+    try:
+        llm = create_chat_model(settings.llm.llm_error_handler, settings.llm)
+        response = await llm.ainvoke(messages)
+        answer = str(response.content).strip()
+        answer = await _enforce_reply_language(answer, reply_lang, messages, llm)
+        answer = errors.dedupe_questions(answer, role_resources)
+        answer = await directive_gate.enforce_profile_directives(
+            answer,
+            directive_gate.profile_texts(persona_in_scope),
+            what="Role description reply",
+            llm_config=settings.llm,
+            marked=directive_gate.marked_values(role_resources),
+        )
+        answer = errors.strip_description_contacts(answer, role_resources)
+        return errors.ensure_contact_tokens(answer, role_resources)
+    except Exception as e:
+        logger.opt(exception=sys.exc_info()).warning(f"Role description reply LLM call failed: {e}")
+        name = chat.personalization.name if chat.personalization and chat.personalization.name else "This assistant"
+        description = chat.personalization.description if chat.personalization else None
+        if description:
+            return f"{name}: {description}"
+        return f"{name} is here to help answer your questions."
 
 
 def _fallback_metadata(metadata: Metadata) -> Metadata:
@@ -367,6 +460,8 @@ class _RewriteResult(NamedTuple):
     duration_details: dict[str, float]
     classification: ClassificationResult | None
     unified_decomposition_result: DecompositionResult | None
+    # the chat as received: the rewriter replaces its message and clears its history in place
+    original_chat: ChatRequest
 
 
 class RAGRouter:
@@ -379,7 +474,10 @@ class RAGRouter:
     SOURCE_ENRICHMENT_FALLBACK = "enrichment_fallback"
 
     def __init__(
-        self, hub_id: int, status_callback: "Callable[[str, dict[str, Any] | None], None] | None" = None
+        self,
+        hub_id: int,
+        status_callback: "Callable[[str, dict[str, Any] | None], None] | None" = None,
+        live_lookups: Sequence[LiveLookupConfig] = (),
     ) -> None:
         self.hub_id = hub_id
         self.status_callback = status_callback
@@ -392,7 +490,8 @@ class RAGRouter:
         self._context_task: asyncio.Task[ContextExtraction] | None = None
         # set while routing a resumed question: if it asks nothing, the location reply is acknowledged
         self._location_resumed = False
-        self.settings = load_settings(hub_id)
+        loaded = load_settings(hub_id)
+        self.settings = Settings(app=loaded.app, hub=loaded.hub, llm=loaded.llm, live_lookups=live_lookups)
 
         self.classifier = QueryClassifier(self.settings)
         self.unified_classifier_decomposer: UnifiedClassifierDecomposer | None = None
@@ -453,7 +552,7 @@ class RAGRouter:
                     self._location_resumed = True
                     response = await self._route(resumed_chat)
                 else:
-                    response = await self._route(chat)
+                    response = await self._route(resumed_live_lookup_chat(chat, self.settings.live_lookups) or chat)
             except BaseException:
                 if context_task is not None:
                     context_task.cancel()
@@ -869,6 +968,7 @@ class RAGRouter:
         duration_details: dict[str, float],
     ) -> _RewriteResult:
         metadata = Metadata(retriever_detected_lang=lang, language=lang)
+        original_chat = chat.model_copy()
 
         pipeline: list[Rewriter] = [HistoryAwareQuestionRewriter(handle_dates=True)]
 
@@ -925,6 +1025,7 @@ class RAGRouter:
             duration_details=duration_details,
             classification=classification,
             unified_decomposition_result=unified_decomposition_result,
+            original_chat=original_chat,
         )
 
     async def _answer(
@@ -1127,7 +1228,16 @@ class RAGRouter:
                     rewritten_chat, classification, lang, metadata, start_time, unanswerable_resources, duration_details
                 )
 
-            if unified_decomposition_result is not None:
+            if classification.live_lookup is not None:
+                # answered whole, so the lookup's result and the documents meet in one answer
+                decomposition_result = DecompositionResult(
+                    should_decompose=False,
+                    sub_queries=[],
+                    reasoning="Live lookup questions are not decomposed",
+                )
+                metadata_dict["router_decomposition_attempted"] = False
+                metadata_dict["router_decomposition_used"] = False
+            elif unified_decomposition_result is not None:
                 decomposition_result = unified_decomposition_result
                 metadata_dict["router_decomposition_attempted"] = self.settings.hub.router_enable_decomposition
                 metadata_dict["router_decomposition_used"] = decomposition_result.should_decompose
@@ -1337,6 +1447,20 @@ class RAGRouter:
                 await _backfill_language(final_metadata, answer, chat)
                 return ChatResponse(answer=answer, metadata=final_metadata, topics=subquery_topics)
 
+            live_lookup: LiveLookupStepResult | None = None
+            if classification.live_lookup is not None:
+                live_lookup = await run_picked_live_lookup(
+                    self.settings.live_lookups,
+                    classification.live_lookup,
+                    rewrite.original_chat,
+                    lang,
+                    _reply_language(chat, lang),
+                    metadata,
+                    duration_details,
+                )
+                if live_lookup.error_response is not None:
+                    return live_lookup.error_response
+
             enricher_routes = [r for r in classification.routes if r.source != KnowledgeSource.INTERNAL_KB]
 
             enrichment_facts: list[str] = []
@@ -1374,6 +1498,7 @@ class RAGRouter:
                     context,
                     enrichment_facts=enrichment_facts,
                     status_callback=self.status_callback,
+                    live_lookup_passage=live_lookup.passage if live_lookup else None,
                 )
 
                 if internal_result.latency_ms is not None:
@@ -1410,6 +1535,8 @@ class RAGRouter:
                     metadata_dict["question_topics_outcome"] = internal_result.metadata.get("question_topics_outcome")
                     metadata_dict["answer_model"] = internal_result.metadata.get("answer_model")
                     metadata_dict["llm_fallback_used"] = internal_result.metadata.get("llm_fallback_used")
+                    if live_lookup and live_lookup.passage:
+                        strip_live_lookup_refs(metadata_dict)
 
                 if internal_result.success:
                     metadata_dict["router_internal_kb_latency_ms"] = internal_result.latency_ms
@@ -1455,6 +1582,8 @@ class RAGRouter:
                 llm_fallback_used=metadata_dict.get("llm_fallback_used"),
                 router_decomposition_used=decomposition_result.should_decompose,
                 router_subquery_count=None,
+                live_lookup=classification.live_lookup,
+                live_lookup_status=live_lookup.status.value if live_lookup else None,
                 duration_details=duration_details or None,
                 **classification_metadata_fields(
                     intent=classification.intent,
@@ -1598,7 +1727,7 @@ class RAGRouter:
             llm = create_chat_model(self.settings.llm.llm_scenario_reply, self.settings.llm)
             response = await llm.ainvoke(messages)
             answer = str(response.content).strip()
-            answer = await self._enforce_reply_language(answer, reply_lang, messages, llm)
+            answer = await _enforce_reply_language(answer, reply_lang, messages, llm)
             answer = errors.dedupe_questions(answer, resources)
             answer = await directive_gate.enforce_profile_directives(
                 answer,
@@ -1737,7 +1866,7 @@ class RAGRouter:
 
         t = time.perf_counter()
         with pipeline_step(DurationKey.SCENARIO_REPLY):
-            answer = await self._generate_role_description_reply(chat, lang)
+            answer = await role_description_reply(chat, lang, self.settings)
         duration_details[DurationKey.SCENARIO_REPLY] = (time.perf_counter() - t) * 1000
 
         final_metadata = Metadata(
@@ -1752,90 +1881,6 @@ class RAGRouter:
 
         await _backfill_language(final_metadata, answer, chat)
         return ChatResponse(answer=answer, metadata=final_metadata)
-
-    async def _generate_role_description_reply(self, chat: ChatRequest, lang: str | None) -> str:
-        role_resources = resources_for_scenario(chat.personalization, "role_description")
-        persona_prompt, persona_in_scope = _scenario_persona(chat.personalization, role_resources)
-
-        system_parts: list[str] = [persona_prompt]
-
-        system_parts.append(
-            "The user is asking who you are, what you can do, or what they can ask about. "
-            "Warmly and briefly describe your identity, purpose, and the kinds of topics or questions you can help "
-            "with, based on your name and description above. Do not refuse, and do not discuss your internal sources, "
-            "data, or reasoning. 2-4 sentences."
-        )
-        system_parts.append(PLAIN_TEXT_ONLY_INSTRUCTION)
-
-        reply_lang = _reply_language(chat, lang)
-        system_parts.extend(language.reply_language_instructions(reply_lang))
-
-        messages: list[tuple[str, str]] = [("system", "\n\n".join(system_parts))]
-
-        if chat.history:
-            messages.extend((msg.role.value, msg.content) for msg in chat.history[-4:])
-
-        messages.append(("user", chat.message))
-
-        try:
-            llm = create_chat_model(self.settings.llm.llm_error_handler, self.settings.llm)
-            response = await llm.ainvoke(messages)
-            answer = str(response.content).strip()
-            answer = await self._enforce_reply_language(answer, reply_lang, messages, llm)
-            answer = errors.dedupe_questions(answer, role_resources)
-            answer = await directive_gate.enforce_profile_directives(
-                answer,
-                directive_gate.profile_texts(persona_in_scope),
-                what="Role description reply",
-                llm_config=self.settings.llm,
-                marked=directive_gate.marked_values(role_resources),
-            )
-            answer = errors.strip_description_contacts(answer, role_resources)
-            return errors.ensure_contact_tokens(answer, role_resources)
-        except Exception as e:
-            logger.opt(exception=sys.exc_info()).warning(f"Role description reply LLM call failed: {e}")
-            name = chat.personalization.name if chat.personalization and chat.personalization.name else "This assistant"
-            description = chat.personalization.description if chat.personalization else None
-            if description:
-                return f"{name}: {description}"
-            return f"{name} is here to help answer your questions."
-
-    async def _enforce_reply_language(
-        self,
-        answer: str,
-        reply_lang: str | None,
-        messages: list[tuple[str, str]],
-        llm: BaseChatModel | Runnable[LanguageModelInput, BaseMessage],
-    ) -> str:
-        """Detect-and-rewrite gate for lightweight replies (greetings, role descriptions, scenarios).
-
-        These prompts carry the hub-admin persona in the same system message as the language
-        instruction, and small models demonstrably obey a description like "respond in X only"
-        over that instruction — prompt wording alone does not hold. Exemptions and the
-        detect/compare decision are shared with language.enforce_language_standalone, the
-        gate the RAG answer and /preview paths use. The rewrite here replays the
-        conversation, which is why only the decision is shared.
-        """
-        detected = await language.reply_language_violation(answer, reply_lang)
-        if detected is None:
-            return answer
-
-        logger.warning(f"Lightweight reply came back in {detected!r} instead of {reply_lang!r}; rewriting")
-        retry_messages: list[tuple[str, str]] = [
-            *messages,
-            ("assistant", answer),
-            (
-                "user",
-                f"Rewrite your reply in the language with the following ISO 639-1 code: {reply_lang}. "
-                "Keep the same meaning and tone. Output only the rewritten reply.",
-            ),
-        ]
-        try:
-            response = await llm.ainvoke(retry_messages)
-            return str(response.content).strip()
-        except Exception as e:
-            logger.opt(exception=sys.exc_info()).warning(f"Reply language rewrite failed: {e}")
-            return answer
 
     _CONVERSATIONAL_INSTRUCTION = (
         "Reply naturally and briefly to this conversational message "
@@ -1901,7 +1946,7 @@ class RAGRouter:
             llm = create_chat_model(self.settings.llm.llm_error_handler, self.settings.llm)
             response = await llm.ainvoke(messages)
             answer = str(response.content).strip()
-            answer = await self._enforce_reply_language(answer, reply_lang, messages, llm)
+            answer = await _enforce_reply_language(answer, reply_lang, messages, llm)
             # the conversational prompt renders no resources; judge only what it saw
             return await directive_gate.enforce_profile_directives(
                 answer,

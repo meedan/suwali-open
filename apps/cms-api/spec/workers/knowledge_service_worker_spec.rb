@@ -214,7 +214,8 @@ RSpec.describe KnowledgeServiceWorker, type: :worker do
         anything,
         anything,
         anything,
-        anything
+        anything,
+        nil
       )
 
       described_class.new.perform("chat", incoming_message.id)
@@ -273,6 +274,17 @@ RSpec.describe KnowledgeServiceWorker, type: :worker do
       expect(KnowledgeService).to receive(:chat) do |*args|
         expect(args[7]).to eq({"recency_first" => false, "election_guardrails" => false, "required_context" => ["location"], "recency_window_days" => 90, "max_content_age_days" => 730, "answer_length" => "long"})
       end
+
+      described_class.new.perform("chat", message.id)
+    end
+
+    it "sends the hub's enabled live lookups when the hub has the flag" do
+      hub = create(:hub, allowed_features: {"LIVE_LOOKUPS" => true})
+      lookup = create(:live_lookup, hub: hub)
+      create(:live_lookup, hub: hub, enabled: false)
+      message = create(:message, direction: "incoming", conversation: create(:conversation, hub: hub))
+
+      expect(KnowledgeService).to receive(:chat) { |*args| expect(args[8]).to eq([lookup.for_knowledge_service]) }
 
       described_class.new.perform("chat", message.id)
     end

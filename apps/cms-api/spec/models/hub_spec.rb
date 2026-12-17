@@ -25,6 +25,32 @@ RSpec.describe Hub, type: :model do
     expect(hub.contribution_code).not_to be_nil
   end
 
+  describe "FEATURE_FLAGS" do
+    it "has an English description for every flag" do
+      Hub::FEATURE_FLAGS.each_value { |key| expect(I18n.exists?(key, :en)).to be(true), "#{key} is missing from en.yml" }
+    end
+
+    # The seeds write allowed_features without the admin API's check, so a removed flag would stay seeded unnoticed
+    context "in the development seeds" do
+      let(:seeded_flags) do
+        Dir[Rails.root.join("db/seeds/data/*/hub.yml")].to_h do |path|
+          [File.basename(File.dirname(path)), YAML.load_file(path)["allowed_features"].to_h.keys]
+        end
+      end
+
+      it "seeds only listed flags" do
+        unknown = seeded_flags.transform_values { |flags| flags - Hub::FEATURE_FLAGS.keys }.reject { |_hub, flags| flags.empty? }
+        expect(unknown).to be_empty
+      end
+
+      # One seeded hub shows every feature locally; the public export seeds no flags, so there is nothing to check
+      it "turns every flag on in one seeded hub" do
+        skip "no seeded hub sets feature flags" if seeded_flags.values.all?(&:empty?)
+        expect(seeded_flags.values).to include(match_array(Hub::FEATURE_FLAGS.keys))
+      end
+    end
+  end
+
   describe "contribution audience" do
     it "defaults to trusted end-users" do
       expect(create(:hub).contribution_audience).to eq("trusted_end_users")
@@ -499,7 +525,7 @@ RSpec.describe Hub, type: :model do
     let(:mailer) { double(deliver_later: nil) }
 
     it "sends the email to hub admins and tracks it" do
-      expect(HubMailer).to receive(:trial_welcome).with(admin).and_return(mailer)
+      expect(HubMailer).to receive(:trial_welcome).with(admin.email, admin.name, hub.name).and_return(mailer)
 
       hub.send_trial_emails(:trial_welcome)
 
@@ -508,8 +534,8 @@ RSpec.describe Hub, type: :model do
 
     it "sends to multiple admins" do
       second_admin = create(:hub_membership, hub: hub, role: :admin).user
-      expect(HubMailer).to receive(:trial_halfway).with(admin).and_return(mailer)
-      expect(HubMailer).to receive(:trial_halfway).with(second_admin).and_return(mailer)
+      expect(HubMailer).to receive(:trial_halfway).with(admin.email, admin.name, hub.name).and_return(mailer)
+      expect(HubMailer).to receive(:trial_halfway).with(second_admin.email, second_admin.name, hub.name).and_return(mailer)
 
       hub.send_trial_emails(:trial_halfway)
 
@@ -536,7 +562,7 @@ RSpec.describe Hub, type: :model do
     it "works for free_unrestricted hubs" do
       unrestricted_hub = create(:hub, plan: :free_unrestricted)
       unrestricted_admin = create(:hub_membership, hub: unrestricted_hub, role: :admin).user
-      expect(HubMailer).to receive(:trial_welcome).with(unrestricted_admin).and_return(mailer)
+      expect(HubMailer).to receive(:trial_welcome).with(unrestricted_admin.email, unrestricted_admin.name, unrestricted_hub.name).and_return(mailer)
 
       unrestricted_hub.send_trial_emails(:trial_welcome)
 
@@ -803,6 +829,26 @@ RSpec.describe Hub, type: :model do
       hub = build(:hub, tuning: {required_context: ["location"]})
       expect(hub).to be_valid
       expect(hub.knowledge_tuning["required_context"]).to eq(["location"])
+    end
+  end
+
+  describe "#live_lookups_for_knowledge_service" do
+    it "sends nothing without the flag" do
+      hub = create(:hub)
+      create(:live_lookup, hub: hub)
+
+      expect(hub.live_lookups_for_knowledge_service).to be_nil
+    end
+
+    it "sends the enabled lookups with the flag" do
+      hub = create(:hub, allowed_features: {"LIVE_LOOKUPS" => true})
+      create(:live_lookup, hub: hub, name: "enabled_one")
+      create(:live_lookup, hub: hub, name: "disabled_one", enabled: false)
+
+      lookups = hub.live_lookups_for_knowledge_service
+
+      expect(lookups.map { |lookup| lookup[:name] }).to eq(["enabled_one"])
+      expect(lookups.first[:secrets]).to eq({"api_key" => "key"})
     end
   end
 

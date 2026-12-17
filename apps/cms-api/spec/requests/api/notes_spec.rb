@@ -37,6 +37,14 @@ RSpec.describe "Notes API", type: :request do
       expect(json).to have_key("errors")
     end
 
+    it "returns bad request without a note" do
+      expect {
+        post "/api/notes", params: {title: "My Note"}, headers: headers
+      }.not_to change(Note, :count)
+
+      expect(response).to have_http_status(:bad_request)
+    end
+
     it "returns not found if hub doesn't exist or user can't access it" do
       post "/api/notes", params: {
         note: {
@@ -111,6 +119,39 @@ RSpec.describe "Notes API", type: :request do
       other_headers = auth_headers_for(another_user)
       get "/api/notebooks/#{notebook.id}/notes", headers: other_headers
       expect(response).to have_http_status(:not_found)
+    end
+  end
+
+  context "when the notebook is another member's and unpublished" do
+    let(:colleague) { create(:hub_membership, hub: hub).user }
+    let(:unpublished) { create(:notebook, hub: hub, user: colleague) }
+    let(:note) { create(:note, notebook: unpublished, user: colleague, title: "Private") }
+
+    it "returns not found when listing the notes of a colleague's unpublished notebook" do
+      get "/api/notebooks/#{unpublished.id}/notes", headers: headers
+
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it "does not add a note to a colleague's unpublished notebook" do
+      post "/api/notes", params: {note: {notebook_id: unpublished.id, title: "Mine", content: "Text"}}, headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(unpublished.notes).to be_empty
+    end
+
+    it "does not update a note of a colleague's unpublished notebook" do
+      patch "/api/notes/#{note.id}", params: {note: {title: "Renamed"}}, headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(note.reload.title).to eq("Private")
+    end
+
+    it "does not delete a note of a colleague's unpublished notebook" do
+      delete "/api/notes/#{note.id}", headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(Note).to exist(note.id)
     end
   end
 end

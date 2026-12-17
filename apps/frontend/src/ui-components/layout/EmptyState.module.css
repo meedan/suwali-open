@@ -38,4 +38,15 @@
   &.layoutList {
     height: auto;
   }
+
+  &.layoutParagraph {
+    padding-block: 8px 0;
+    padding-inline: 0;
+    text-align: start;
+
+    p {
+      color: var(--text-color-secondary);
+      font: var(--font-14-regular);
+    }
+  }
 }

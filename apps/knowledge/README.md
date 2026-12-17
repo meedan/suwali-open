@@ -503,8 +503,8 @@ bucket named by `CONFIG_S3_BUCKET` (KMS-encrypted in AWS, Silo locally via `CONF
 ```yaml
 # knowledge/5/config.yaml
 llm_synthesizer:
-  model: gpt-5-mini
-  reasoning_effort: low
+  model: gpt-6-luna
+  reasoning_effort: none
 retriever_top_k: 8
 router_enable_decomposition: true
 ```

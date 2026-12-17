@@ -16,6 +16,7 @@ from app.services.personalization import (
     resources_for_scenario,
 )
 from app.services.retriever import Retriever, parse_sources_from_answer, strip_document_tags
+from app.services.router.rag_router import role_description_reply
 
 
 class MockRetriever(BaseNeo4jRetriever):
@@ -112,6 +113,12 @@ def generate_preview_response(scenario: ScenarioType, personalization_settings: 
     chat_request = ChatRequest(
         hub_id=0, message_id=0, message=user_question, history=None, personalization=filtered_personalization
     )
+    # chat answers identity questions without the grounded answer prompt, whose refusal rule outranks a persona
+    if scenario == "role_description":
+        return language._run_sync(
+            role_description_reply(chat_request, personalization_settings.default_language, load_settings(None))
+        )
+
     retriever = PreviewRetriever(chat_request, scenario, personalization_settings.default_language)
 
     # Use the Retriever's graph_rag to generate the response... this reuses all the exact same logic as real chat
@@ -296,22 +303,6 @@ def _get_scenario_context(
         else "Keep the message to 2-3 sentences maximum."
     )
     match scenario:
-        case "role_description":
-            return """=== text ===
-The user is asking what is your name and about what kind of assistance is available and what topics can be discussed.
-
-CRITICAL INSTRUCTIONS for answering this question:
-- Your name, description, and hub name are restated in the "persona facts" section of this context (and also appear in your persona/system instructions above). You MUST use them to answer — they are part of the retrieved context, not a grounding gap.
-- Answer in the third person, never as "I" (e.g., "This is {name}." rather than "My name is {name}.").
-- If you HAVE a "name", state it (e.g., "This is {name}."). Only if there is no "name", use "This chatbot" instead.
-- If you HAVE a "description", summarize the chatbot's purpose and the kind of assistance it offers based on it.
-- If you have NO "description" but HAVE a "hub name", say that {name/this chatbot} is here to help answer questions about {hub name}.
-- If you have NEITHER a "name" NOR a "description" NOR a "hub name", say that this chatbot is a general-purpose assistant here to help answer questions.
-- Do NOT say there is not enough information to answer this question — your persona details above are sufficient.
-
-=== kg_rels ===
-No specific knowledge graph relationships available for this introductory question.
-"""
         case "unanswerable_question":
             return """=== text ===
 No relevant information found in the knowledge base.

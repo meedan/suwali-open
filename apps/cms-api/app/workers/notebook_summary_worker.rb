@@ -17,7 +17,7 @@ class NotebookSummaryWorker
     end
 
     # Get the last 100 items added to the notebook, ordered by creation date
-    items = notebook.notebook_items.visible
+    items = notebook.notebook_items.visible.without_others_unpublished_notebooks
       .order(created_at: :desc)
       .limit(Notebook::SUMMARY_ITEM_LIMIT)
       .includes(:item)

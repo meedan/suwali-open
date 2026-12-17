@@ -20,6 +20,7 @@ import { useToast } from '@hooks/useToast';
 
 import Button from '@ui-components/input/Button';
 import Avatar from "@ui-components/layout/Avatar";
+import HintBox from '@ui-components/layout/HintBox';
 import Icon from '@ui-components/layout/Icon';
 import { PanelLoading } from '@ui-components/layout/LoadingIndicator';
 import StatusBanner from "@ui-components/layout/StatusBanner";
@@ -153,6 +154,7 @@ const NotebookSummaryPanel = ({
   const [showConfirmPublishModal, setShowConfirmPublishModal] = useState<boolean>(false);
   const [showConfirmEditModal, setShowConfirmEditModal] = useState<boolean>(false);
   const [showPauseModal, setShowPauseModal] = useState<boolean>(false);
+  const [staleWarningDismissed, setStaleWarningDismissed] = useState<boolean>(false);
 
   const notebookQuery = useQuery({
     queryKey: [`/notebooks/${notebookId}`],
@@ -456,6 +458,25 @@ const NotebookSummaryPanel = ({
             </div>
           )}
           { (notebook.published && notebook.active === false) && <StatusBanner status="paused" /> }
+          {notebook.summary_stale && !staleWarningDismissed && (
+            <HintBox
+              type="warning"
+              onDismiss={() => setStaleWarningDismissed(true)}
+              body={notebook.published ? (
+                <FormattedMessage
+                  id="notebookSummaryPanel.publishedSummaryMentionsUnpublishedNotebook"
+                  defaultMessage="Someone unpublished a notebook included in this one. This published summary may still mention it, and the chatbot uses it. Unpublish the summary to update it."
+                  description="Shown above a published notebook summary when a notebook included in it was unpublished after its AI summary was generated"
+                />
+              ) : (
+                <FormattedMessage
+                  id="notebookSummaryPanel.summaryMayMentionUnpublishedNotebook"
+                  defaultMessage="Someone unpublished a notebook included in this one. This summary may still mention it, so review it."
+                  description="Shown above an unpublished notebook summary when a notebook included in it was unpublished after its AI summary was generated"
+                />
+              )}
+            />
+          )}
           <div className={
             clsx(
               styles.content,

@@ -217,9 +217,97 @@ RSpec.describe NotebookItem, type: :model do
     it "keeps items of other types" do
       notebook = create(:notebook)
       document_item = item_for(notebook, create(:document, source: create(:source, hub: notebook.hub)))
-      nested_notebook_item = item_for(notebook, create(:notebook, hub: notebook.hub))
+      nested_notebook_item = item_for(notebook, create(:notebook, hub: notebook.hub, user: notebook.user))
 
       expect(notebook.notebook_items.visible).to contain_exactly(document_item, nested_notebook_item)
+    end
+
+    it "keeps another user's unpublished notebook item, which is for the viewer to filter" do
+      notebook = create(:notebook)
+      nested_item = item_for(notebook, create(:notebook, hub: notebook.hub))
+
+      expect(notebook.notebook_items.visible).to include(nested_item)
+    end
+  end
+
+  describe ".without_others_unpublished_notebooks" do
+    def item_for(notebook, item)
+      create(:notebook_item, notebook: notebook, item: item)
+    end
+
+    it "hides another user's notebook item once that notebook is unpublished" do
+      notebook = create(:notebook)
+      nested = create(:notebook, hub: notebook.hub, published: true)
+      nested_item = item_for(notebook, nested)
+      nested.unpublish
+
+      expect(notebook.notebook_items.without_others_unpublished_notebooks).not_to include(nested_item)
+    end
+
+    it "hides another user's notebook item whose published flag is unset" do
+      notebook = create(:notebook)
+      nested = create(:notebook, hub: notebook.hub)
+      nested_item = item_for(notebook, nested)
+      nested.update_column(:published, nil)
+
+      expect(notebook.notebook_items.without_others_unpublished_notebooks).not_to include(nested_item)
+    end
+
+    it "keeps another user's notebook item while that notebook is published" do
+      notebook = create(:notebook)
+      nested_item = item_for(notebook, create(:notebook, hub: notebook.hub, published: true))
+
+      expect(notebook.notebook_items.without_others_unpublished_notebooks).to include(nested_item)
+    end
+
+    it "keeps the owner's own unpublished notebook item and items of other types" do
+      notebook = create(:notebook)
+      own_item = item_for(notebook, create(:notebook, hub: notebook.hub, user: notebook.user))
+      document_item = item_for(notebook, create(:document, source: create(:source, hub: notebook.hub)))
+
+      expect(notebook.notebook_items.without_others_unpublished_notebooks).to contain_exactly(own_item, document_item)
+    end
+  end
+
+  describe ".readable_by" do
+    let(:hub) { create(:hub) }
+    let(:viewer) { create(:hub_membership, hub: hub).user }
+    let(:colleague) { create(:hub_membership, hub: hub).user }
+    let(:document) { create(:document, source: create(:source, hub: hub)) }
+
+    def item_in(notebook)
+      create(:notebook_item, notebook: notebook, item: document)
+    end
+
+    it "includes items of the viewer's own notebooks" do
+      own_item = item_in(create(:notebook, hub: hub, user: viewer))
+
+      expect(NotebookItem.readable_by(viewer)).to include(own_item)
+    end
+
+    it "includes items of a colleague's published notebook" do
+      published_item = item_in(create(:notebook, hub: hub, user: colleague, published: true))
+
+      expect(NotebookItem.readable_by(viewer)).to include(published_item)
+    end
+
+    it "excludes items of a colleague's unpublished notebook" do
+      private_item = item_in(create(:notebook, hub: hub, user: colleague))
+
+      expect(NotebookItem.readable_by(viewer)).not_to include(private_item)
+    end
+
+    it "excludes a colleague's unpublished notebook nested in their published one" do
+      published = create(:notebook, hub: hub, user: colleague, published: true)
+      nested_item = create(:notebook_item, notebook: published, item: create(:notebook, hub: hub, user: colleague))
+
+      expect(NotebookItem.readable_by(viewer)).not_to include(nested_item)
+    end
+
+    it "includes a colleague's published notebook nested in the viewer's own" do
+      nested_item = create(:notebook_item, notebook: create(:notebook, hub: hub, user: viewer), item: create(:notebook, hub: hub, user: colleague, published: true))
+
+      expect(NotebookItem.readable_by(viewer)).to include(nested_item)
     end
   end
 end

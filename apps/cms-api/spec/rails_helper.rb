@@ -9,6 +9,8 @@ SimpleCov.start "rails" do
   add_group "Models", "app/models"
   add_group "Controllers", "app/controllers"
   add_group "Services", "app/services"
+
+  minimum_coverage 100 if ENV["DEPLOY_ENV"] == "ci"
 end
 
 ENV["RAILS_ENV"] ||= "test"

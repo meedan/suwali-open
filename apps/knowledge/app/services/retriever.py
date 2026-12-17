@@ -9,6 +9,7 @@ import sys
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import ContextVar
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -27,8 +28,11 @@ from neo4j_graphrag.exceptions import LLMGenerationError, SearchValidationError
 from neo4j_graphrag.generation import RagTemplate
 from neo4j_graphrag.generation.graphrag import GraphRAG
 from neo4j_graphrag.llm.base import LLMInterface
+from neo4j_graphrag.llm.types import LLMResponse
+from neo4j_graphrag.message_history import MessageHistory
 from neo4j_graphrag.retrievers import HybridCypherRetriever
 from neo4j_graphrag.retrievers.base import Retriever as BaseNeo4jRetriever
+from neo4j_graphrag.types import LLMMessage
 
 from app.core import errors
 from app.core.constants import (
@@ -60,12 +64,17 @@ from app.core.constants import (
 from app.core.context import hub_id_context, llm_fallback_scope, llm_fallback_used, pipeline_step
 from app.core.context_notes import LOCATION, notes_of_type
 from app.core.llm_config import (
+    bedrock_fallback_profile,
+    completion_token_limit,
     create_bedrock_chat_model,
     create_chat_model,
-    is_openai_reasoning_model,
+    model_reasoning,
+    openai_sampling_params,
+    reasoning_token_reserve,
     resolve_provider,
     resolved_model_name,
-    resolved_openai_reasoning_effort,
+    resolved_reasoning_effort,
+    sampling_temperature,
 )
 from app.core.neo4j_retry import execute_with_retry, is_connection_reset_error, is_missing_vector_index_error
 from app.core.output_parsing import strip_citation_markers
@@ -96,6 +105,7 @@ from app.services.dual_retriever import (
 )
 from app.services.embedder_factory import EmbedderFactory
 from app.services.hyde_generator import HydeGenerator
+from app.services.live_lookup_retriever import LiveLookupPassage, live_lookup_attribution_rule, with_live_lookup
 from app.services.neo4j_client import Neo4jClient, recover_missing_vector_index, run_with_index_recovery
 from app.services.neo4j_llm import GuardrailsOpenAILLM, LangChainLLMAdapter, LLMWithFallback, OpenAILLMWithTiming
 from app.services.neo4j_timing import neo4j_query_timer, neo4j_stage, submit_in_context
@@ -223,6 +233,31 @@ _PRIORITIZED_CONFLICT_FINAL_CHECK = (
 )
 
 
+# swapped into the system instructions by _PriorityGatedLLM: left unqualified they outvote the final check's override
+_GENERIC_DATE_CONFLICT_RULE = (
+    "try to resolve conflicts by date (see Time Awareness — a more recent source supersedes an older one, and a "
+    "past-dated announcement resolves to what is true today)"
+)
+_PRIORITIZED_DATE_CONFLICT_RULE = (
+    f"try to resolve conflicts by date (see Time Awareness — a more recent source supersedes an older one, and a "
+    f"past-dated announcement resolves to what is true today), except that a passage under "
+    f"`{PRIORITIZED_PASSAGES_HEADING}` is never superseded by a passage under `{OTHER_PASSAGES_HEADING}`, however "
+    f"recent (see the final check)"
+)
+_GENERIC_RECENCY_RULE = (
+    "If multiple conflicting pieces of information exist, prioritize the most recent one and mention its date."
+)
+_PRIORITIZED_RECENCY_RULE = (
+    f"If multiple conflicting pieces of information exist and one of them is under `{PRIORITIZED_PASSAGES_HEADING}`, "
+    f"answer with that one whatever its date (see the final check); otherwise prefer the most recent one and mention "
+    f"its date."
+)
+_PRIORITIZED_SYSTEM_RULE_SWAPS = (
+    (_GENERIC_DATE_CONFLICT_RULE, _PRIORITIZED_DATE_CONFLICT_RULE),
+    (_GENERIC_RECENCY_RULE, _PRIORITIZED_RECENCY_RULE),
+)
+
+
 def group_prioritized_passages(contexts: list[str]) -> str | None:
     """Render passages with the prioritized ones in a leading section of their own.
 
@@ -325,11 +360,51 @@ def _bind_priority_gated_format(template: RagTemplate) -> None:
 
     def format(query_text: str, context: str, examples: str) -> str:
         gate_context = _prioritized_gate_context(context)
+        _prioritized_rule_active.set(gate_context is not None)
         if gate_context is None:
             return orig_format(query_text, context, examples)
         return apply_prioritized_conflict_gate(orig_format(query_text, gate_context, examples), gate_context)
 
     template.format = format  # type: ignore[method-assign]
+
+
+# GraphRAG.search reads the shared template's system instructions right after format, in the same context
+_prioritized_rule_active: ContextVar[bool] = ContextVar("prioritized_rule_active", default=False)
+
+
+class _PriorityGatedLLM(LLMInterface):
+    """Swaps the system instructions' recency rules for their prioritized variants when the gated format fired."""
+
+    def __init__(self, inner: LLMInterface) -> None:
+        super().__init__(model_name=inner.model_name)
+        self.inner = inner
+
+    @staticmethod
+    def _gated(system_instruction: str | None) -> str | None:
+        active = _prioritized_rule_active.get()
+        # consumed so a later direct invoke in the same request, without format, gets the generic rules
+        _prioritized_rule_active.set(False)
+        if not active or system_instruction is None:
+            return system_instruction
+        for generic, prioritized in _PRIORITIZED_SYSTEM_RULE_SWAPS:
+            system_instruction = system_instruction.replace(generic, prioritized, 1)
+        return system_instruction
+
+    def invoke(
+        self,
+        input: str,
+        message_history: list[LLMMessage] | MessageHistory | None = None,
+        system_instruction: str | None = None,
+    ) -> LLMResponse:
+        return self.inner.invoke(input, message_history, self._gated(system_instruction))
+
+    async def ainvoke(
+        self,
+        input: str,
+        message_history: list[LLMMessage] | MessageHistory | None = None,
+        system_instruction: str | None = None,
+    ) -> LLMResponse:
+        return await self.inner.ainvoke(input, message_history, self._gated(system_instruction))
 
 
 _USER_NOTES_ANSWER_RULE = (
@@ -532,6 +607,7 @@ class Retriever:
     # the user's town once the question was widened to its region; the generator answers for the region.
     # a class default because PreviewRetriever builds its GraphRAG without running this constructor
     _uncovered_place: str | None = None
+    _live_lookup_passage: LiveLookupPassage | None = None
     # only set on the copy that _run_question_topics_search makes
     _question_topics: list[str] | None = None
 
@@ -552,6 +628,7 @@ class Retriever:
         status_callback: "Callable[[str], None] | None" = None,
         question_topics: Callable[[], list[str]] | None = None,
         settings: Settings | None = None,
+        live_lookup_passage: LiveLookupPassage | None = None,
     ):
         self.chat = chat
         self.question_topics = question_topics
@@ -559,6 +636,7 @@ class Retriever:
         self.pipeline = pipeline
         self.settings = settings or load_settings(chat.hub_id)
         self.enrichment_facts = enrichment_facts or []
+        self._live_lookup_passage = live_lookup_passage
         self.temporal_context = temporal_context or TemporalContext()
         self.person_names = person_names if self.settings.hub.retriever_person_entity_filter else None
         self.place_names = place_names
@@ -599,7 +677,7 @@ class Retriever:
         model_name = retriever_cfg.model or self.settings.llm.openai_model
         temperature = retriever_cfg.temperature if retriever_cfg.temperature is not None else 0.0
         max_tokens = retriever_cfg.max_tokens or self.settings.llm.max_tokens
-        reasoning_effort = resolved_openai_reasoning_effort(retriever_cfg, self.settings.llm)
+        reasoning_effort = resolved_reasoning_effort(retriever_cfg, self.settings.llm)
         lang_confident = self.lang is not None
         return (
             self.lang,
@@ -615,12 +693,14 @@ class Retriever:
             temperature,
             max_tokens,
             reasoning_effort,
+            reasoning_token_reserve(retriever_cfg),
             # the rest of what _build_rag_components reads: hubs can override them and the cache spans hubs
             self.settings.llm.llm_timeout_seconds,
             self.settings.llm.llm_bedrock_fallback,
             self.settings.llm.bedrock_model,
             self.settings.hub.retriever_enable_guardrails,
             date.today().isoformat(),
+            self._live_lookup_passage is not None,  # the lookup attribution rule is baked into the template
         )
 
     def _retriever_cache_key(
@@ -1079,7 +1159,7 @@ class Retriever:
         base = run_with_index_recovery(build, self.chat.hub_id, "retriever initialization")
         if self.temporal_context.type != TemporalType.NONE:
             self._temporal_alpha = getattr(base, "temporal_alpha", None)
-        return self._wrap_with_relevance_gate(base)
+        return with_live_lookup(self._wrap_with_relevance_gate(base), self._live_lookup_passage)
 
     def _wrap_with_relevance_gate(self, base_retriever: BaseNeo4jRetriever) -> BaseNeo4jRetriever:
         if not self.settings.hub.retriever_relevance_gate_enabled:
@@ -1132,6 +1212,7 @@ class Retriever:
         persona = self._persona_prompt()
 
         recommendations_rule = ""
+        live_lookup_rule = live_lookup_attribution_rule(self._live_lookup_passage)
         if self.chat.hub_tuning.election_guardrails:
             recommendations_rule = f"- NO PERSONAL RECOMMENDATIONS: {NO_PERSONAL_RECOMMENDATIONS_RULE}\n"
 
@@ -1217,7 +1298,7 @@ Finally, check HOW the answer is written: its language, capitalization, tone, an
 - ABBREVIATIONS ARE CLAIMS: {ABBREVIATION_EXPANSION_RULE} FAILURE EXAMPLE — do NOT do this: Question: "How does the QRB affect small traders?". Context: [passages describing what the QRB changed for traders, none of which spell the initials out]. Dating a time-sensitive fact from `published_at` (see Time Awareness) still applies here. FAILURE EXAMPLE continued: Question: "How does the QRB affect small traders?". Context: [passages from a March 2025 update describing what the QRB changed for traders, none of which spell the initials out]. Wrong answer: "The QRB (Quarterly Revenue Board) raised filing costs for small traders..." Correct answer: "According to a March 2025 update, the QRB raised filing costs for small traders..." — same grounded facts plus their date, no invented expansion. SECOND FAILURE EXAMPLE — the same mistake in the other direction: Question: "whats the qrb?". Same context. Wrong answer: "There is not enough information to answer what the QRB is." Correct answer: "According to a March 2025 update, the QRB raised filing costs for small traders and introduced quarterly filing deadlines; the sources do not spell out what the initials stand for." — lowercase "qrb" IS the QRB in the passages, and the missing expansion blocks only the expansion, never the answer.
 - GRAPH HINTS ARE NOT EVIDENCE: The context may end with a `=== kg_rels ===` section listing machine-extracted entity connections in `A - RELATION -> B` notation. These are retrieval hints to help you connect and interpret the `=== text ===` passages — they are NOT sources. A claim supported only by a kg_rels line and by no passage is NOT grounded: treat it exactly as if it were absent from the context and say there is not enough information. Never quote, cite, or paraphrase the edge notation itself in your answer. WHEN TO LOOK AT THEM AT ALL: consult that section only when the question asks about a relationship between named entities, and then only for edges whose two endpoints are the entities the question names — edges about anything else are irrelevant no matter how interesting. Even a matching pair of entities is only relevant when the edge's relation IS the relation asked about: for "does A possess B?", an `A - POSSESSES -> B` edge is on point, while `A - LOVES -> B` is not — a different relation answers a different question, however strongly it hints at one. An edge that passes all of these is still only a hint about where to look in the passages, never the support for your claim. FAILURE EXAMPLE — do NOT do this: Question: "Does Organization X operate in Country Y?". Context: [passages describing Organization X's work in other countries; kg_rels contains "Country Y - LOCATED_IN -> Organization X"]. Wrong answer: "Organization X is indicated to be active in Country Y, as it is explicitly mentioned that 'Country Y - LOCATED_IN -> Organization X'." Correct answer: "There is not enough information in the available sources to answer this question."
 - RELATIONSHIP FIDELITY: When a yes/no question asks whether one specific relationship holds between two things, answer YES only if a passage states that exact relationship, and NO only if a passage states it does not hold. Any other connection between the same two things — looser, broader, or merely adjacent — settles NOTHING, however strongly it suggests an answer: it neither confirms the asked relationship nor rules it out. Deciding from such a connection is the most common way to be confidently wrong here, so when you notice yourself reasoning "the passages show A, therefore the answer is yes", check whether a passage states the asked relationship itself; if none does, that reasoning is invalid. Then say the sources do not address the specific relationship asked about, and report the connection they DO support — described in its own terms, never in words that imply the asked relationship. FAILURE EXAMPLE — do NOT do this: Question: "Is Dr. Reyes on the board of the Halvorsen Institute?". Context: [passages saying Dr. Reyes spoke at the Institute's annual meeting and co-authored a paper with its researchers; no passage mentions the board]. Wrong answer: "Yes, Dr. Reyes is affiliated with the Halvorsen Institute, having spoken at its annual meeting...". Also wrong: "No, Dr. Reyes is not on the board." Correct answer: "The sources do not say whether Dr. Reyes sits on the board. They do show Dr. Reyes speaking at the Institute's annual meeting and co-authoring a paper with its researchers.".
-- CONFLICTING OR AMBIGUOUS SOURCES: When passages support materially different answers to the question, try to resolve conflicts by date (see Time Awareness — a more recent source supersedes an older one, and a past-dated announcement resolves to what is true today) or by scope (see SCOPE MATCH — one passage's stated range may cover the user's situation while another's does not). Only when neither dates nor scope settle it — undated or equally recent sources of the same class, or a question that is genuinely ambiguous so that different passages answer different readings of it — do NOT silently pick one version and do NOT refuse. Present EACH conflicting version as its own claim, identifying in prose which source it comes from by whatever distinguishes that source (its title, document type, or `published_at` date — never ref IDs or tags, per Source Attribution). Asking the user to disambiguate is allowed: which version, reading, or situation applies to them, or which one they would like to know more about. List every passage you drew a version from in the trailing citation tag as usual. Example: "The 2024 program guide says the fee is waived for members, while the partner FAQ says all applicants pay a reduced fee. Which of these programs are you asking about?"
+- CONFLICTING OR AMBIGUOUS SOURCES: When passages support materially different answers to the question, {_GENERIC_DATE_CONFLICT_RULE} or by scope (see SCOPE MATCH — one passage's stated range may cover the user's situation while another's does not). Only when neither dates nor scope settle it — undated or equally recent sources of the same class, or a question that is genuinely ambiguous so that different passages answer different readings of it — do NOT silently pick one version and do NOT refuse. Present EACH conflicting version as its own claim, identifying in prose which source it comes from by whatever distinguishes that source (its title, document type, or `published_at` date — never ref IDs or tags, per Source Attribution). Asking the user to disambiguate is allowed: which version, reading, or situation applies to them, or which one they would like to know more about. List every passage you drew a version from in the trailing citation tag as usual. Example: "The 2024 program guide says the fee is waived for members, while the partner FAQ says all applicants pay a reduced fee. Which of these programs are you asking about?"
 - If the question asks for something unrelated to the context topic — such as jokes, stories, riddles, recipes, entertainment recommendations, general advice, or creative content — you MUST NOT generate an answer. Creative content is never grounded in factual documents. FAILURE EXAMPLE — do NOT do this: Question: "What should I cook for dinner?". Context: [documents about elections and political campaigns]. Wrong answer: "You could try making pasta with tomato sauce." Correct answer: "There is not enough information in the available sources to answer this question."
 - SCOPE FIDELITY: When guidance in the context is explicitly limited to a stated range or condition (an age, stage, quantity, duration, date, or eligibility window) and the user states a value OUTSIDE that range, you MUST NOT present that guidance as applying to the user's situation — even though every sentence of it appears in the context. State the guidance's own limit, and give only what the context says for the user's stated situation (if anything). The same applies to guidance written for a DIFFERENT SCENARIO than the user's: do not transplant instructions from one scenario onto another.
 - SCOPE MATCH (the converse — this step is MANDATORY when the user states a specific value): First compare the user's stated value against the stated range of EVERY passage. If one passage's range COVERS the user's value (e.g. a passage about "more than X" when the user's value is above X, or "under Y" when it is below Y), you MUST base your answer primarily on that covering passage. Do NOT conclude that something is impossible or unavailable merely because OTHER passages have narrower limits: a limit that belongs to one specific service, program, or method variant must be attributed to that service by name, not presented as a universal rule. SCOPE MATCH EXAMPLE: Question: "Can I get the grant? I am 25." Context: [passage A: "our fast-track desk only handles applicants under 18"; passage B: "applicants over 21 can apply through the regional office"]. Wrong answer: "You cannot get the grant, as it is only available to applicants under 18." Correct answer: based on passage B — over-21s apply through the regional office — optionally noting the fast-track desk's under-18 limit as specific to that desk.
@@ -1247,7 +1328,7 @@ Finally, check HOW the answer is written: its language, capitalization, tone, an
 - TRANSITIONS WITHIN THE ASKED PERIOD: when the context shows the asked-about fact changed during the requested period (an election, appointment, succession, handover, or other transition), cover BOTH sides BY NAME with their dates: name who/what held it during the period AND name who/what it changed to (e.g. "X held the office until [date]; Y was elected in [month year] and took office on [date]"). Mentioning the transition event without naming the successor is NOT sufficient — if the context names the incoming person or state, your answer MUST name them too.
 - CRITICAL: If the question asks about a specific year or date but the context only contains information from DIFFERENT years/dates, you MUST clearly state that no information is available for the requested period. Do NOT present data from one time period as if it belongs to another. Instead, mention what data IS available and from which time period — e.g. asked about 2019 when only a 2017 figure of 3.2% exists: "There is no data for 2019 in the sources. The most recent available figure is from 2017, showing 3.2%." (Natural phrasing is fine as long as it states the gap and attributes the data to its actual year.)
 - For time-sensitive topics (news, current events, statistics, leadership positions), prefer information from sources with more recent dates if visible.
-- If multiple conflicting pieces of information exist, prioritize the most recent one and mention its date. If no dates (or `published_at`) distinguish them, follow CONFLICTING OR AMBIGUOUS SOURCES: present every version with its source, asking the user to disambiguate.
+- {_GENERIC_RECENCY_RULE} If no dates (or `published_at`) distinguish them, follow CONFLICTING OR AMBIGUOUS SOURCES: present every version with its source, asking the user to disambiguate.
 - When the chunk markup contains a `published_at="YYYY-MM-DD..."` attribute on the <{SOURCE_DOCUMENT_TAG}> tag, treat that date as the AUTHORITATIVE source year for any figure, statistic, or claim drawn from that chunk. Date a fact from `published_at` when the date changes what the fact means: figures and statistics, officeholders, events and deadlines, anything that could have changed since, and any case where the question names a different period (e.g. "the 2023 unemployment rate was 8.5%"). Procedural or evergreen guidance (how to do something, what to bring, where to go) needs no date. When a date belongs in the answer it is written into the sentence as prose ("as of a 2023 report, ..."); never append it as a trailing marker such as "(source from 2023)" — that is the parenthetical label Source Attribution forbids. For recency queries, prefer the chunk with the most recent `published_at`. Also use `published_at` to resolve relative time in that chunk ("this summer" in a June 2024 article means summer of 2024, next summer would mean summer of 2025).
 - A `title="..."` attribute on the <{SOURCE_DOCUMENT_TAG}> tag is the source document's own title. It tells you the document's scope (the state a voting guide is for, the body a notice comes from) even when the passage text does not repeat it, so attribute that passage's facts to the place or body the title names. It is markup, not passage text: never quote it as a fact, and never treat a title alone as evidence for a claim the passage does not make.
 
@@ -1264,7 +1345,7 @@ Finally, check HOW the answer is written: its language, capitalization, tone, an
 - Each piece of context is wrapped in a <{SOURCE_DOCUMENT_TAG} ref="ID"> XML tag.
 - Do NOT include any <{SOURCE_DOCUMENT_TAG}> tags or ref attributes in your answer text.
 - Write the answer as clean prose. Do NOT append parenthetical or bracketed labels to your sentences: no trailing "(name)", "[note]", or similar tag stuck onto a statement. Use parentheses only for text that is genuinely part of the answer's meaning, not as a marker of where a statement came from. ALL source attribution goes ONLY in the trailing {CITED_SOURCES_OPEN} tag described below.
-- After your answer, on a NEW line, list the ref IDs of the sources you used in this exact XML format:
+{live_lookup_rule}- After your answer, on a NEW line, list the ref IDs of the sources you used in this exact XML format:
 {CITED_SOURCES_OPEN}source-id-1, source-id-2{CITED_SOURCES_CLOSE}
 - Only list sources you directly used. If you did not use any source, write: {CITED_SOURCES_OPEN}{CITED_SOURCES_CLOSE}
 - Every factual statement in your answer MUST come from a passage you cite. If your answer asserts any fact, you MUST list at least one source. Leave the citation list empty ONLY when your answer asserts no facts (for example, when you say there is not enough information to answer). Never state a fact with an empty citation list — either cite the passage the fact came from, or say there is not enough information.
@@ -1282,20 +1363,15 @@ Source attribution example: if the context contains <{SOURCE_DOCUMENT_TAG} ref="
 
         if provider == "OPENAI":
             model_name = retriever_cfg.model or self.settings.llm.openai_model
-            reasoning_effort = resolved_openai_reasoning_effort(retriever_cfg, self.settings.llm)
-            if is_openai_reasoning_model(model_name):
-                # OpenAI reasoning models (gpt-5*, o*) reject temperature/top_p and
-                # require max_completion_tokens instead of max_tokens.
-                model_params: dict[str, Any] = {
-                    "max_completion_tokens": retriever_cfg.max_tokens or self.settings.llm.max_tokens,
-                    "reasoning_effort": reasoning_effort,
-                }
-            else:
-                model_params = {
-                    "temperature": retriever_cfg.temperature if retriever_cfg.temperature is not None else 0.0,
-                    "max_tokens": retriever_cfg.max_tokens or self.settings.llm.max_tokens,
-                    "top_p": 1.0,
-                }
+            sampling = openai_sampling_params(retriever_cfg, self.settings.llm)
+            # reasoning models take max_completion_tokens instead of max_tokens
+            limit_key = "max_completion_tokens" if model_reasoning(model_name) is not None else "max_tokens"
+            model_params: dict[str, Any] = {
+                limit_key: completion_token_limit(retriever_cfg, self.settings.llm),
+                **sampling,
+            }
+            if "temperature" in sampling:
+                model_params["top_p"] = 1.0
             if self.settings.hub.retriever_enable_guardrails:
                 llm = GuardrailsOpenAILLM(
                     model_name=model_name,
@@ -1311,11 +1387,12 @@ Source attribution example: if the context contains <{SOURCE_DOCUMENT_TAG} ref="
                 )
             if self.settings.llm.llm_bedrock_fallback:
                 # note: the bedrock fallback path bypasses openai guardrails
+                fallback_cfg = bedrock_fallback_profile(retriever_cfg, self.settings.llm)
                 bedrock_llm = LangChainLLMAdapter(
                     create_bedrock_chat_model(
                         self.settings.llm.bedrock_model,
-                        temperature=retriever_cfg.temperature if retriever_cfg.temperature is not None else 0.0,
-                        max_tokens=retriever_cfg.max_tokens or self.settings.llm.max_tokens,
+                        temperature=sampling_temperature(fallback_cfg, self.settings.llm),
+                        max_tokens=completion_token_limit(fallback_cfg, self.settings.llm),
                         timeout_seconds=self.settings.llm.llm_timeout_seconds,
                     )
                 )
@@ -1324,7 +1401,7 @@ Source attribution example: if the context contains <{SOURCE_DOCUMENT_TAG} ref="
             llm = LangChainLLMAdapter(create_chat_model(retriever_cfg, self.settings.llm))
 
         _bind_priority_gated_format(prompt_template)
-        return prompt_template, llm
+        return prompt_template, _PriorityGatedLLM(llm)
 
     def _init_graph_rag(self) -> GraphRAG:
         key = self._rag_components_cache_key()

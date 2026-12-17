@@ -70,6 +70,7 @@ def patched_config() -> Generator[MagicMock, None, None]:
         patch("app.services.router.classifier_decomposer.current_settings") as mock_cd_settings,
         patch("app.services.router.classifier.current_settings"),
     ):
+        mock_cd_settings.return_value.live_lookups = []
         cfg = mock_cd_settings.return_value.hub
         cfg.router_enable_decomposition = True
         cfg.router_decomposition_max_subqueries = 5

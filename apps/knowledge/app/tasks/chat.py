@@ -9,6 +9,7 @@ from rq.job import get_current_job
 from app.core.debug_log import DebugLog, debug_log_capture
 from app.core.logging import publish_chat_duration_details_metrics, publish_metric
 from app.models.chat import ChatRequest, ChatStatus, ContextNote, HubTuning, Message, Metadata, PersonalizationSettings
+from app.models.live_lookup import LiveLookupConfig
 from app.services.callback_service import enqueue_callback, send_chat_status_sync
 from app.services.neo4j_timing import neo4j_timing
 from app.services.router import RAGRouter
@@ -25,6 +26,7 @@ async def process_chat(
     conversation_context: list[dict[str, str]] | None = None,
     hub_tuning: dict[str, Any] | None = None,
     debug: bool = False,
+    live_lookups: list[LiveLookupConfig] | None = None,
 ) -> None:
     start_time = time.perf_counter()
     with debug_log_capture(debug, start_time) as debug_log:
@@ -38,6 +40,7 @@ async def process_chat(
             existing_topics,
             conversation_context,
             hub_tuning,
+            live_lookups,
             start_time,
             debug_log,
         )
@@ -53,6 +56,7 @@ async def _process_chat(
     existing_topics: list[str] | None,
     conversation_context: list[dict[str, str]] | None,
     hub_tuning: dict[str, Any] | None,
+    live_lookups: list[LiveLookupConfig] | None,
     start_time: float,
     debug_log: DebugLog | None,
 ) -> None:
@@ -82,7 +86,7 @@ async def _process_chat(
             conversation_context=parsed_context,
         )
 
-        rag_router = RAGRouter(hub_id, status_callback=notify)
+        rag_router = RAGRouter(hub_id, status_callback=notify, live_lookups=live_lookups or [])
         with neo4j_timing() as neo4j_recorder:
             response = await rag_router.route(chat_request)
 

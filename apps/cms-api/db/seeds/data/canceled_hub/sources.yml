@@ -1,0 +1,8 @@
+# Fetched while the hub pays; once the plan is canceled the ingestion job pauses it, as it does any source of a
+# hub whose trial has ended
+- name: Product blog
+  source_type: rss_feed
+  config:
+      limit: 21
+      feed_url: https://www.suwali.io/blog/index.xml
+  active: true

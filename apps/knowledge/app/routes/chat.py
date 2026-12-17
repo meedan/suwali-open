@@ -19,6 +19,8 @@ from app.tasks.chat import process_chat
 
 router = APIRouter()
 
+LIVE_LOOKUP_FAILURE_TTL_SECONDS = 3600
+
 
 @router.post("/", response_model=ChatResponse | JobStatusResponse, status_code=200)
 async def chat(
@@ -46,7 +48,11 @@ async def chat(
             else None,
             payload.hub_tuning.model_dump(),
             payload.debug,
+            # models, not dicts: SecretStr masks the tokens in the job description the worker logs and in Sentry
+            payload.live_lookups,
             retry=Retry(max=config.rq_retry_max) if config.rq_retry_max > 0 else None,
+            # the job's arguments hold the lookups' credentials, so a failed one is not kept for long
+            failure_ttl=LIVE_LOOKUP_FAILURE_TTL_SECONDS if payload.live_lookups else None,
             meta={"correlation_id": correlation_id.get()},
         )
         logger.info(
@@ -71,7 +77,7 @@ async def _answer_chat(payload: ChatRequest, start_time: float) -> ChatResponse:
         f"Processing message, hub: {payload.hub_id}, id: {payload.message_id}, message: {payload.message}, history: {payload.history}"
     )
 
-    rag_router = RAGRouter(payload.hub_id)
+    rag_router = RAGRouter(payload.hub_id, live_lookups=payload.live_lookups)
     with neo4j_timing() as neo4j_recorder:
         response = await rag_router.route(payload)
 

@@ -573,6 +573,118 @@ RSpec.describe "Notebook items API", type: :request do
       expect(response).to have_http_status(:not_found)
     end
   end
+
+  context "when notebooks are another member's" do
+    let(:colleague) { create(:hub_membership, hub: hub).user }
+    let(:unpublished) { create(:notebook, hub: hub, user: colleague) }
+    let(:published) { create(:notebook, hub: hub, user: colleague, published: true) }
+
+    def notebook_ids(json)
+      json.map { |notebook_item| notebook_item["notebook_id"] }
+    end
+
+    it "returns not found when listing the items of a colleague's unpublished notebook" do
+      get "/api/notebooks/#{unpublished.id}/items", headers: headers
+
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it "lists the items of a colleague's published notebook" do
+      create(:notebook_item, notebook: published, item: message)
+
+      get "/api/notebooks/#{published.id}/items", headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body).size).to eq(1)
+    end
+
+    it "lists the user's own unpublished notebook inside a colleague's published one" do
+      create(:notebook_item, notebook: published, item: notebook)
+
+      get "/api/notebooks/#{published.id}/items", headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body).map { |notebook_item| notebook_item["item_id"] }).to eq([notebook.id])
+    end
+
+    it "leaves a colleague's unpublished notebook out of the items of their published one" do
+      create(:notebook_item, notebook: published, item: unpublished)
+
+      get "/api/notebooks/#{published.id}/items", headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)).to be_empty
+    end
+
+    it "leaves a colleague's notebook out of the user's notebook once it is unpublished" do
+      create(:notebook_item, notebook: notebook, item: published)
+      published.unpublish
+
+      get "/api/notebooks/#{notebook.id}/items", headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)).to be_empty
+    end
+
+    it "removes the link to a colleague's since-unpublished notebook, leaving that notebook untouched" do
+      nested = create(:notebook, hub: hub, user: colleague, published: true, name: "Colleague's notebook")
+      link = create(:notebook_item, notebook: notebook, item: nested)
+      nested.unpublish
+
+      delete "/api/notebooks/#{notebook.id}/items/#{link.id}", headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(NotebookItem).not_to exist(link.id)
+      expect(nested.reload).to have_attributes(name: "Colleague's notebook", published: false)
+    end
+
+    it "returns not found when listing where a colleague's unpublished notebook is used" do
+      get "/api/notebooks/#{unpublished.id}/notebook-items", headers: headers
+
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it "lists only the readable notebooks a notebook is used in" do
+      create(:notebook_item, notebook: unpublished, item: notebook)
+      create(:notebook_item, notebook: published, item: notebook)
+
+      get "/api/notebooks/#{notebook.id}/notebook-items", headers: headers
+
+      expect(notebook_ids(JSON.parse(response.body))).to eq([published.id])
+    end
+
+    it "lists only the readable notebooks an asset is in" do
+      create(:notebook_item, notebook: unpublished, item: document)
+      create(:notebook_item, notebook: published, item: document)
+
+      get "/api/documents/#{document.id}/notebook-items", headers: headers
+
+      expect(notebook_ids(JSON.parse(response.body))).to eq([published.id])
+    end
+
+    it "does not add an item to a colleague's unpublished notebook" do
+      post "/api/notebooks/#{unpublished.id}/items", params: {item_type: "Message", item_id: message.id}, headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(unpublished.notebook_items).to be_empty
+    end
+
+    it "does not add a colleague's unpublished notebook as an item" do
+      post "/api/notebooks/#{notebook.id}/items", params: {item_type: "Notebook", item_id: unpublished.id}, headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(notebook.notebook_items).to be_empty
+    end
+
+    it "does not delete an item of a colleague's unpublished notebook" do
+      notebook_item = create(:notebook_item, notebook: unpublished, item: message)
+
+      delete "/api/notebooks/#{unpublished.id}/items/#{notebook_item.id}", headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(NotebookItem).to exist(notebook_item.id)
+    end
+  end
 end
 
 # Tests for Swagger / OpenAPI documentation

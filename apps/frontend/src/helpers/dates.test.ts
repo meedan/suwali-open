@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { formatElapsedTime, isOlderThanHours } from './dates';
+import { formatElapsedTime, isOlderThanHours, toDateInputValue } from './dates';
 
 describe('isOlderThanHours', () => {
   afterEach(() => {
@@ -48,5 +48,20 @@ describe('formatElapsedTime', () => {
     const seconds = 72; // 1 minute, and 12 seconds
     const result = formatElapsedTime(locale, seconds);
     expect(result).toBe('1 min e 12 s');
+  });
+});
+
+describe('toDateInputValue', () => {
+  it('extracts the UTC date from a midnight UTC datetime string', () => {
+    expect(toDateInputValue('2026-04-22T00:00:00.000Z')).toBe('2026-04-22');
+  });
+
+  it('does not shift the date for timezones behind UTC', () => {
+    // Midnight UTC is e.g. 8pm the day before in UTC-4 — must still return the UTC date
+    expect(toDateInputValue('2026-04-22T00:00:00Z')).toBe('2026-04-22');
+  });
+
+  it('pads single-digit months and days', () => {
+    expect(toDateInputValue('2026-01-05T00:00:00Z')).toBe('2026-01-05');
   });
 });

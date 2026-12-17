@@ -24,5 +24,6 @@ export type Notebook = {
   retryable?: boolean;
   priority_tier: PriorityTier;
   summarizable?: boolean;
+  summary_stale?: boolean;
   topics?: ItemTopic[];
 };

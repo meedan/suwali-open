@@ -333,6 +333,18 @@ export const fetchPreview = async ({ hubId, scenario, language }: PreviewParams)
   return response.data.answer;
 };
 
+type TuningPreviewParams = {
+  hubId: number | string;
+  question: string;
+  // Unsaved values to answer with; keys left out keep their saved values
+  tuning: HubTuning;
+};
+
+export const fetchTuningPreview = async ({ hubId, question, tuning }: TuningPreviewParams): Promise<string> => {
+  const response = await NetworkLayer.post<PreviewResponse>(`/hubs/${hubId}/tuning-preview`, { question, tuning });
+  return response.data.answer;
+};
+
 export const fetchJoinableHubs = async (): Promise<JoinableHub[]> => {
   const response = await NetworkLayer.get<JoinableHub[]>('/hubs/joinable');
   return response.data;

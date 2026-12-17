@@ -1,0 +1,12 @@
+# fake_status picks how its settings look (see FakeWhatsappService): connected, but stuck in setup
+- type: WhatsappMessagingIntegration
+  active: true
+  credentials:
+    seeded: true
+    fake_status: setup_problems
+    pin: "123456"
+    waba_id: "100000000000004"
+    business_id: "200000000000004"
+    phone_number: "+1 555-010-0104"
+    business_token: token
+    phone_number_id: "300000000000004"

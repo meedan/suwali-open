@@ -28,12 +28,7 @@ from app.core.ingestion_validation import (
     ValidationCode,
     run_validations,
 )
-from app.core.llm_config import (
-    create_chat_model,
-    is_openai_reasoning_model,
-    resolve_provider,
-    resolved_openai_reasoning_effort,
-)
+from app.core.llm_config import create_chat_model, openai_sampling_params, resolve_provider
 from app.core.llm_retry import invoke_with_output_retry
 from app.core.output_parsing import strict_format_instructions
 from app.core.settings import load_settings
@@ -395,12 +390,11 @@ You are a source type classifier. Classify the type of source based on the provi
 
         if provider == "OPENAI":
             model_name = extract_cfg.model or self.settings.llm.openai_model
-            model_params: dict[str, Any] = {"response_format": {"type": "json_object"}}
-            if is_openai_reasoning_model(model_name):
-                # reasoning models reject any temperature but the default
-                model_params["reasoning_effort"] = resolved_openai_reasoning_effort(extract_cfg, self.settings.llm)
-            else:
-                model_params["temperature"] = extract_cfg.temperature if extract_cfg.temperature is not None else 0
+            # no token limit, a cap could truncate the extraction of a large chunk
+            model_params: dict[str, Any] = {
+                "response_format": {"type": "json_object"},
+                **openai_sampling_params(extract_cfg, self.settings.llm),
+            }
             llm = OpenAILLMWithTiming(
                 model_name=model_name,
                 model_params=model_params,

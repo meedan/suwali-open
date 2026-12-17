@@ -1,0 +1,7 @@
+- email: struggling-cso-invited@example.org
+  role: editor
+  invited_by: struggling-cso-admin@example.org
+- email: struggling-cso-expired-invitation@example.org
+  role: editor
+  invited_by: struggling-cso-admin@example.org
+  expired: true

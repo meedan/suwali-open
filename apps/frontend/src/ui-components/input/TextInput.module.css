@@ -98,7 +98,7 @@
   &::after {
 
     /* Place on top of each other */
-    grid-area: 1 / 1 / 2 / 2;
+    grid-area: 2 / 1 / 3 / 2;
     margin: 1px 0;
     overflow-y: auto;
   }

@@ -1,4 +1,3 @@
-import clsx from 'clsx';
 import { useEffect, useState } from 'react';
 import { defineMessages, FormattedDate, FormattedMessage, useIntl } from 'react-intl';
 import { Link, useSearchParams } from 'react-router';
@@ -7,7 +6,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { dateFormatOptions } from '@helpers/platform-admin';
 
-import { fetchAdminUsers } from '@services/AdminService';
+import { type AdminUsersSortKey, fetchAdminUsers } from '@services/AdminService';
 
 import usePageTitle from '@hooks/usePageTitle';
 
@@ -15,15 +14,25 @@ import Button from '@ui-components/input/Button';
 import TextInput from '@ui-components/input/TextInput';
 import Avatar from '@ui-components/layout/Avatar';
 import EmptyState from '@ui-components/layout/EmptyState';
-import Icon from '@ui-components/layout/Icon';
 import { TableSkeleton } from '@ui-components/layout/LoadingIndicator';
+
+import { SortableHeaderCell } from '@components/SortableHeader';
 
 import styles from './Dashboard.module.css';
 import PageHeader from './PageHeader';
 import adminStyles from './PlatformAdmin.module.css';
+import useAdminSort, { type SortColumns } from './useAdminSort';
 import usersStyles from './Users.module.css';
 
 const SEARCH_DEBOUNCE_MS = 250;
+
+// Sorted by the CMS API, since the list comes a page at a time
+const SORT_COLUMNS: SortColumns<AdminUsersSortKey> = {
+  name: 'asc',
+  email: 'asc',
+  created_at: 'desc',
+  last_active_at: 'desc',
+};
 
 const positiveInteger = (value: string | null) => (value && /^[1-9]\d*$/.test(value) ? Number(value) : null);
 
@@ -42,6 +51,7 @@ const Users = () => {
   const page = positiveInteger(searchParams.get('page')) ?? 1;
   const [search, setSearch] = useState(q);
   const [debouncedSearch] = useDebounce(search.trim(), SEARCH_DEBOUNCE_MS);
+  const { sortBy, sortDirection, headerProps } = useAdminSort(SORT_COLUMNS, 'created_at');
 
   usePageTitle(
     <FormattedMessage
@@ -54,12 +64,18 @@ const Users = () => {
   // Typing replaces the history entry, so Back leaves the page instead of stepping through keystrokes
   useEffect(() => {
     if (debouncedSearch === q) return;
-    setSearchParams(debouncedSearch ? { q: debouncedSearch } : {}, { replace: true });
+    // A new search starts on the first page, in the same order
+    setSearchParams(params => {
+      if (debouncedSearch) params.set('q', debouncedSearch);
+      else params.delete('q');
+      params.delete('page');
+      return params;
+    }, { replace: true });
   }, [debouncedSearch, q, setSearchParams]);
 
   const { data: users, isPending, isError } = useQuery({
-    queryKey: ['/admin/users', q, page],
-    queryFn: () => fetchAdminUsers({ q, page }),
+    queryKey: ['/admin/users', q, page, sortBy, sortDirection],
+    queryFn: () => fetchAdminUsers({ q, page, sortBy, sortDirection }),
     placeholderData: keepPreviousData,
   });
 
@@ -124,16 +140,19 @@ const Users = () => {
             <table>
               <thead>
                 <tr>
-                  <FormattedMessage id="global.name" defaultMessage="Name" description="Reusable label for item name" tagName="th" />
-                  <FormattedMessage id="global.email" defaultMessage="Email" description="Reusable email label" tagName="th" />
+                  <SortableHeaderCell {...headerProps('name')}>
+                    <FormattedMessage id="global.name" defaultMessage="Name" description="Reusable label for item name" />
+                  </SortableHeaderCell>
+                  <SortableHeaderCell {...headerProps('email')}>
+                    <FormattedMessage id="global.email" defaultMessage="Email" description="Reusable email label" />
+                  </SortableHeaderCell>
                   <FormattedMessage id="admin.usersTableHubs" defaultMessage="Hubs" description="Column header for the hubs a person belongs to on the platform-admin users page" tagName="th" />
-                  <th className={clsx(adminStyles.dateColumn, usersStyles.sortedColumn)} aria-sort="descending">
+                  <SortableHeaderCell className={adminStyles.dateColumn} {...headerProps('created_at')}>
                     <FormattedMessage id="admin.hubsTableCreatedAt" defaultMessage="Created" description="Column header for creation date in the hubs table" />
-                    <Icon id="arrow_down" aria-hidden />
-                  </th>
-                  <th className={adminStyles.dateColumn}>
+                  </SortableHeaderCell>
+                  <SortableHeaderCell className={adminStyles.dateColumn} {...headerProps('last_active_at')}>
                     <FormattedMessage id="admin.usersTableLastActive" defaultMessage="Last active" description="Column header for the date a user last used the application" />
-                  </th>
+                  </SortableHeaderCell>
                 </tr>
               </thead>
               <tbody>

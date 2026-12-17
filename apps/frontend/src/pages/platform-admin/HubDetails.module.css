@@ -88,6 +88,17 @@ main.adminHubDetailContainer {
     }
   }
 
+  .featureFlags {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+
+    :global(.base-help-container) {
+      padding-block-start: 2px;
+      padding-inline-start: 2em;
+    }
+  }
+
   .editorCell {
     align-items: center;
     display: flex;

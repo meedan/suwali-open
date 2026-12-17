@@ -17,3 +17,13 @@ export function formatElapsedTime(locale: string, seconds: number) {
     seconds: totalSeconds % 60,
   });
 }
+
+// The YYYY-MM-DD value <input type="date"> takes, in UTC to match what the server stores
+export const toDateInputValue = (isoString: string): string => {
+  const d = new Date(isoString);
+  return [
+    d.getUTCFullYear(),
+    String(d.getUTCMonth() + 1).padStart(2, '0'),
+    String(d.getUTCDate()).padStart(2, '0'),
+  ].join('-');
+};

@@ -1,5 +1,6 @@
 import re
 import sys
+from collections.abc import Sequence
 from datetime import date
 
 from langchain_core.output_parsers import PydanticOutputParser
@@ -13,8 +14,14 @@ from app.core.llm_config import create_chat_model
 from app.core.llm_retry import ainvoke_with_output_retry
 from app.core.output_parsing import strict_format_instructions
 from app.core.settings import Settings, current_settings
+from app.models.live_lookup import LiveLookupConfig
 from app.services import language
 from app.services.router.extractor import get_entity_extractor
+from app.services.router.live_lookup_classification import (
+    live_lookup_steps,
+    live_lookup_verdict_pending,
+    picked_live_lookup,
+)
 from app.services.router.models import (
     ClassificationResult,
     KnowledgeSource,
@@ -246,6 +253,13 @@ class LLMClassificationOutput(BaseModel):
             'romanized Hindi is message_language "hi" with message_script "Latn".'
         ),
     )
+    live_lookup: str | None = Field(
+        default=None,
+        description=(
+            "Name of the live lookup the query asks for, from the prompt's list; null when none fits or there is no list. "
+            "Missing details such as an ID number are not a reason for null."
+        ),
+    )
 
 
 # a completion omitting every one of these fields answered nothing, however valid it looks once defaults fill in
@@ -362,7 +376,7 @@ You are a query routing assistant. Your task is to:
 
 {SOURCE_ROUTING}
 
-{TEMPORAL_CLASSIFICATION}
+{{live_lookup_steps}}{TEMPORAL_CLASSIFICATION}
 
 ## Query to Classify
 {{query}}
@@ -433,8 +447,11 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
 
     async def classify(self, query: str, context: QueryContext, use_llm_fallback: bool = True) -> ClassificationResult:
         heuristic_result = self._classify_with_heuristics(query)
-        if heuristic_result is not None and location_verdict_pending(heuristic_result, context):
-            logger.debug("Heuristic question verdict cannot judge location dependence; using LLM classifier")
+        if heuristic_result is not None and (
+            location_verdict_pending(heuristic_result, context)
+            or live_lookup_verdict_pending(heuristic_result, self.settings.live_lookups)
+        ):
+            logger.debug("Heuristic question verdict cannot judge location dependence or live lookups; using LLM")
             use_llm_fallback = True
             heuristic_result = None
 
@@ -456,7 +473,11 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
             used_llm=False,
             reasoning="Default routing to internal KB (heuristics inconclusive, LLM disabled)",
         )
-        if use_llm_fallback or location_verdict_pending(default, context):
+        if (
+            use_llm_fallback
+            or location_verdict_pending(default, context)
+            or live_lookup_verdict_pending(default, self.settings.live_lookups)
+        ):
             logger.debug("Heuristics inconclusive, using LLM classifier")
             result: ClassificationResult = await self._classify_with_llm(query, context)
             result.person_entities = await self._extract_person_names(query, context)
@@ -631,14 +652,17 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
 
     @staticmethod
     def build_result_from_llm(
-        query: str, result: LLMClassificationOutput, election_guardrails: bool = False
+        query: str,
+        result: LLMClassificationOutput,
+        election_guardrails: bool = False,
+        live_lookups: Sequence[LiveLookupConfig] = (),
     ) -> ClassificationResult:
         """Translate an LLMClassificationOutput into a ClassificationResult.
 
         Shared by the standalone classifier and the unified classifier-decomposer so the
         routing / temporal / synthesis / metaquestion mapping stays in one place.
         election_guardrails is the hub flag: off, a vote or outcome verdict is ignored and the query
-        stays a question.
+        stays a question. live_lookups are the hub's; a lookup the llm picks outside them is dropped.
         """
         message_language = QueryClassifier._parse_llm_language(result)
         message_script = QueryClassifier._parse_llm_script(result)
@@ -755,6 +779,7 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
         return ClassificationResult(
             intent=intent,
             routes=routes,
+            live_lookup=picked_live_lookup(result.live_lookup, intent, live_lookups),
             used_llm=True,
             reasoning=result.reasoning,
             temporal=temporal,
@@ -785,6 +810,7 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
                     "language": context.detected_language or "unknown",
                     "election_steps": election_steps(context),
                     **election_clauses(context),
+                    "live_lookup_steps": live_lookup_steps(self.settings.live_lookups),
                     "output_format": output_format,
                 },
                 prompt=prompt,
@@ -798,7 +824,12 @@ Provisional detected language (statistical guess, may be wrong): {{language}}
                     f"LLM classification returned a degenerate payload "
                     f"(fields present: {sorted(result.model_fields_set)}); degrading to fallback routing"
                 )
-            return self.build_result_from_llm(query, result, election_guardrails=context.hub_tuning.election_guardrails)
+            return self.build_result_from_llm(
+                query,
+                result,
+                election_guardrails=context.hub_tuning.election_guardrails,
+                live_lookups=self.settings.live_lookups,
+            )
 
         except Exception as e:
             logger.opt(exception=sys.exc_info()).error(f"LLM classification failed: {e}")

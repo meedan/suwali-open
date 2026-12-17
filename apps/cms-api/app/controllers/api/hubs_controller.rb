@@ -123,7 +123,7 @@ module Api
         return
       end
 
-      response = KnowledgeService.chat_preview(@hub.id, question, @hub.personalization_for_knowledge_service, @hub.knowledge_tuning)
+      response = KnowledgeService.chat_preview(@hub.id, question, @hub.personalization_for_knowledge_service, @hub.knowledge_tuning, @hub.live_lookups_for_knowledge_service)
       render json: {answer: response["answer"]}, status: :ok
     rescue KnowledgeService::Error => e
       render json: {error: e.message}, status: :bad_request

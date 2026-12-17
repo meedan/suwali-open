@@ -71,9 +71,13 @@ module Api
     private
 
     def set_notebook
-      @notebook = Notebook.accessible_by(current_user).find(params[:id])
+      @notebook = Notebook.readable_by(current_user).find(params[:id])
     rescue ActiveRecord::RecordNotFound
       render json: {error: I18n.t(:error_not_found)}, status: :not_found
+    end
+
+    def retry_scope
+      Notebook.readable_by(current_user)
     end
 
     def create_params

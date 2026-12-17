@@ -32,7 +32,9 @@ const toRecency = (preferRecent?: boolean): Recency => (preferRecent ? 'preferRe
 export const recentContentState = (hub?: Hub | null, suggestions?: TuningSuggestions): RecentContentState => {
   const tuning = hub?.tuning ?? {};
   const current = toRecency(tuning.recency_first);
-  const recommended = suggestions ? toRecency(suggestions.recency_first.value) : undefined;
+  // Without enough citations the API falls back on the document count, which says nothing about the hub: no recommendation
+  const provisional = Boolean(suggestions?.recency_first.reasons.some(({ code }) => code === 'not_enough_citations'));
+  const recommended = suggestions && !provisional ? toRecency(suggestions.recency_first.value) : undefined;
   const windowDays = tuning.recency_window_days ?? DEFAULT_WINDOW_DAYS;
   const recommendedWindow = suggestions?.recency_window_days.value ?? undefined;
   const cutoff = tuning.max_content_age_days ?? null;
@@ -40,14 +42,14 @@ export const recentContentState = (hub?: Hub | null, suggestions?: TuningSuggest
 
   const weightingMatches = current === recommended
     && (recommended === 'equal' || recommendedWindow === undefined || windowDays === recommendedWindow);
-  // Without enough citations the API falls back on the document count; matching that confirms nothing about the hub
-  const provisional = Boolean(suggestions?.recency_first.reasons.some(({ code }) => code === 'not_enough_citations'));
-  const weighting = tuningStatus({ hasRecommendation: Boolean(recommended), matches: weightingMatches, saved: typeof tuning.recency_first === 'boolean' });
-  const weightingStatus = weighting === 'matches' && provisional ? 'waiting' : weighting;
+  const weightingStatus = provisional
+    ? 'waiting'
+    : tuningStatus({ hasRecommendation: Boolean(recommended), matches: weightingMatches, saved: typeof tuning.recency_first === 'boolean' });
   const cutoffStatus = tuningStatus({ hasRecommendation: recommendedCutoff !== undefined, matches: cutoff === recommendedCutoff, saved: 'max_content_age_days' in tuning });
 
   // The window's reasons repeat the citation one, and add any about undated documents
-  const weightingReasons = suggestions ? suggestions.recency_first.reasons : [];
+  const weightingReasons = (suggestions?.recency_first.reasons ?? [])
+    .filter(({ code }) => code !== 'documents_over_threshold' && code !== 'documents_under_threshold');
   const windowExtras = (suggestions?.recency_window_days.reasons ?? []).filter(({ code }) => !weightingReasons.some(reason => reason.code === code));
 
   return {

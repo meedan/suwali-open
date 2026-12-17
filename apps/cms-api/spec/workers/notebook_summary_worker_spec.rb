@@ -129,6 +129,20 @@ RSpec.describe NotebookSummaryWorker, type: :worker do
     end
   end
 
+  describe "#perform with another user's notebook that was since unpublished" do
+    it "leaves it out of the summary input" do
+      create(:notebook_item, notebook: notebook, item: message1)
+      nested = create(:notebook, hub: notebook.hub, published: true, summary: "Private summary")
+      create(:notebook_item, notebook: notebook, item: nested)
+      nested.unpublish
+      requested_at_timestamp = request_summary_update
+
+      described_class.new.perform(notebook.id, requested_at_timestamp)
+
+      expect(KnowledgeService).to have_received(:summarize).with(["Summary 1"], anything)
+    end
+  end
+
   describe "#perform with items from a soft-deleted conversation" do
     def soft_deleted_message(summary)
       deleted = create(:conversation, hub: notebook.hub)

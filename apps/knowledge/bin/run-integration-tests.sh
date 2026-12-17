@@ -27,11 +27,18 @@ done
 PROJECT_NAME="test"
 COMPOSE_FILES="-f docker-compose-development.yml -f docker-compose-integration.yml $YAGO_COMPOSE $YAGO_FLAG"
 LOG_DIR="./test-logs"
-TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+TIMESTAMP=$(date -u +%Y%m%d_%H%M%S)
+# one id for the server log, test_runner_<id>.log and junit_<id>.xml
+export TEST_RUN_ID="${TIMESTAMP}"
 LOG_FILE="${LOG_DIR}/integration_test_${TIMESTAMP}.log"
 
 # Create log directory if it doesn't exist
 mkdir -p "${LOG_DIR}"
+
+# run as local user to be able write test-logs/ and .pytest_cache/ in the checkout
+export HOST_UID HOST_GID
+HOST_UID=$(id -u)
+HOST_GID=$(id -g)
 
 echo -e "${YELLOW}Starting integration test environment...${NC}"
 
@@ -74,6 +81,7 @@ docker compose -p "${PROJECT_NAME}" ${COMPOSE_FILES} run --rm \
     -e GIT_COMMIT_HASH="${GIT_COMMIT_HASH}" \
     -e GIT_COMMIT_MESSAGE="${GIT_COMMIT_MESSAGE}" \
     -e GIT_DIRTY="${GIT_DIRTY}" \
+    -e TEST_RUN_ID="${TEST_RUN_ID}" \
     test-runner
 TEST_EXIT_CODE=$?
 set -e

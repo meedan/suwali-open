@@ -169,6 +169,7 @@
     }
 
     &.dataSourceItems,
+    &.questionTopics,
     &.rewriter {
       background-color: var(--color-orange-10);
       border-color: var(--color-orange-59);

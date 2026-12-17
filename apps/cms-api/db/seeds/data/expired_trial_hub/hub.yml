@@ -1,0 +1,11 @@
+name: Harbor Street Gazette
+organization: Harbor Street Gazette
+# Not a column: no preload job in the background, which would run after the trial has ended
+skip_data_preload: true
+# Not a column: the seeds add the preloaded document themselves, before the trial ends
+preload_inline: true
+plan: free
+# Not a column: the seeds fill the hub during a trial, then end it this many days ago
+trial_ended_days_ago: 7
+# Not a column: the bot's welcome before a seeded answer; the real one is written by the Knowledge Service
+welcome_message: Hi, I'm the Harbor Street Gazette assistant. Ask me a question and I'll answer from the Gazette's own sources.

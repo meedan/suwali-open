@@ -109,6 +109,31 @@ describe('SessionProvider hubUnavailable', () => {
   });
 });
 
+describe('SessionProvider remembering the hub in the URL', () => {
+  beforeEach(() => {
+    localStorage.setItem(STORAGE_KEY, '7');
+    vi.mocked(HubService.fetchHub).mockImplementation(async (hubId) => buildHub({ id: Number(hubId) }));
+  });
+
+  it('remembers a hub of the user’s own once it loads', async () => {
+    renderAt('/hub/5/dashboard');
+
+    logIn();
+
+    await waitFor(() => expect(localStorage.getItem(STORAGE_KEY)).toBe('5'));
+  });
+
+  it('keeps the remembered hub when a super-admin visits a hub they don’t belong to', async () => {
+    renderAt('/hub/8/dashboard');
+
+    logIn();
+
+    await waitFor(() => expect(HubService.fetchHub).toHaveBeenCalledWith(8));
+    await screen.findByText('hub:8');
+    expect(localStorage.getItem(STORAGE_KEY)).toBe('7');
+  });
+});
+
 describe('SessionProvider with a remembered hub that was deleted', () => {
   it('forgets it and falls back to the first hub', async () => {
     localStorage.setItem(STORAGE_KEY, '9');

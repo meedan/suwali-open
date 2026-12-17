@@ -23,30 +23,16 @@ const IconMarker = ({ id = 'countdown_pie' }: { id?: string }) => (
 
 const reasonContent = ({ code, data }: TuningSuggestionReason): React.ReactNode => {
   switch (code) {
+    // The API's fallback on the document count, which recentContentState never offers as a recommendation
     case 'documents_over_threshold':
-      return (
-        <FormattedMessage
-          id="recentContent.reasonDocumentsOverThreshold"
-          defaultMessage="{count, plural, one {<marker>#</marker> document in your hub. With more than {threshold, number}, recent documents can get lost among older ones.} other {<marker>#</marker> documents in your hub. With more than {threshold, number}, recent documents can get lost among older ones.}}"
-          description="The number of documents in the hub, given as the reason to recommend that the chatbot search recent documents first. {threshold} is the number of documents above which it is recommended. The number inside <marker> is shown large, in a badge before the text; keep the tag around it"
-          values={{ count: data.documents_count, threshold: data.threshold, marker }}
-        />
-      );
     case 'documents_under_threshold':
-      return (
-        <FormattedMessage
-          id="recentContent.reasonDocumentsUnderThreshold"
-          defaultMessage="{count, plural, one {<marker>#</marker> document in your hub. We recommend preferring recent content once you have more than {threshold, number}.} other {<marker>#</marker> documents in your hub. We recommend preferring recent content once you have more than {threshold, number}.}}"
-          description="The number of documents in the hub, given as the reason the chatbot weighs all content equally for now. {threshold} is the number of documents above which preferring recent content is recommended. The number inside <marker> is shown large, in a badge before the text; keep the tag around it"
-          values={{ count: data.documents_count, threshold: data.threshold, marker }}
-        />
-      );
+      return null;
     case 'not_enough_citations':
       return (
         <FormattedMessage
-          id="recentContent.reasonNotEnoughCitations"
-          defaultMessage="{count, plural, one {<marker>#</marker> document cited in answers recently. Once there are {minimum, number}, we also look at how old they are.} other {<marker>#</marker> documents cited in answers recently. Once there are {minimum, number}, we also look at how old they are.}}"
-          description="How many documents the chatbot’s recent answers cited, given as the reason a recommendation rests on less data. {minimum} is how many citations are needed. The number inside <marker> is shown large, in a badge before the text; keep the tag around it"
+          id="recentContent.reasonTooFewCitations"
+          defaultMessage="{count, plural, one {<marker>#</marker> document cited in answers recently. We recommend settings once there are {minimum, number}.} other {<marker>#</marker> documents cited in answers recently. We recommend settings once there are {minimum, number}.}}"
+          description="How many documents the chatbot’s recent answers cited, given as the reason nothing is recommended yet. {minimum} is how many citations are needed. The number inside <marker> is shown large, in a badge before the text; keep the tag around it"
           values={{ count: data.citations_count, minimum: data.minimum, marker }}
         />
       );
@@ -167,7 +153,7 @@ const ReasonList = ({ reasons }: { reasons: TuningSuggestionReason[] }) => (
 );
 
 // One recommended part of the setting, under its own name and status
-export type ReasonPart = { key: string; label: React.ReactNode; status: React.ReactNode; description?: React.ReactNode; reasons: TuningSuggestionReason[] };
+export type ReasonPart = { key: string; label?: React.ReactNode; status?: React.ReactNode; description?: React.ReactNode; reasons: TuningSuggestionReason[] };
 
 type TuningSuggestionReasonsProps = {
   parts: ReasonPart[];
@@ -251,11 +237,11 @@ const HowWeDecide = ({ basis }: { basis: NonNullable<TuningSuggestionReasonsProp
         />
       </p>
       <FormattedMessage
-        id="recentContent.ruleNotEnoughCitations"
-        defaultMessage="{minimum, plural, one {{documents, plural, one {Until answers cite at least {minimum, number} document, we recommend preferring recent content once you have more than # document, and don’t recommend a period or an age.} other {Until answers cite at least {minimum, number} document, we recommend preferring recent content once you have more than # documents, and don’t recommend a period or an age.}}} other {{documents, plural, one {Until answers cite at least {minimum, number} documents, we recommend preferring recent content once you have more than # document, and don’t recommend a period or an age.} other {Until answers cite at least {minimum, number} documents, we recommend preferring recent content once you have more than # documents, and don’t recommend a period or an age.}}}}"
-        description="Inside how the recent content recommendation is made: what is recommended while the hub has too few answers"
+        id="recentContent.ruleTooFewCitations"
+        defaultMessage="{minimum, plural, one {Until answers cite at least # document, we don’t recommend any of these settings.} other {Until answers cite at least # documents, we don’t recommend any of these settings.}}"
+        description="Inside how the recent content recommendation is made: that nothing is recommended while the hub has too few answers"
         tagName="p"
-        values={{ minimum: thresholds.minimum_citations, documents: thresholds.recency_first_documents }}
+        values={{ minimum: thresholds.minimum_citations }}
       />
       <FormattedMessage
         id="global.tuningLastChecked"
@@ -297,10 +283,12 @@ const TuningSuggestionReasons = ({ parts, status, basis, onUseRecommended }: Tun
       <>
         {parts.map(part => (
           <section key={part.key} className={styles.part}>
-            <h4>
-              {part.label}
-              {part.status}
-            </h4>
+            {part.label && (
+              <h4>
+                {part.label}
+                {part.status}
+              </h4>
+            )}
             {part.description && <p>{part.description}</p>}
             {part.reasons.length > 0 && <ReasonList reasons={part.reasons} />}
           </section>

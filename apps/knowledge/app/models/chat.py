@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.constants import AnswerLength
+from app.models.live_lookup import LiveLookupConfig, valid_live_lookups
 
 ScenarioType = Literal[
     "role_description",
@@ -29,6 +30,8 @@ class Message(BaseModel):
     # set by the cms on an assistant turn that refused a location-dependent question (metadata.user_location_missing).
     # a bare location in the next user turn resumes the question before it instead of being answered as small talk
     user_location_missing: bool | None = None
+    # set by the cms on an assistant turn that asked for a live lookup's value (metadata.live_lookup_status)
+    live_lookup_input_missing: bool | None = None
 
 
 ResourceType = Literal["email", "phone", "link", "question"]
@@ -120,6 +123,13 @@ class ChatRequest(BaseModel):
     # empty or non-empty list triggers the context-extraction feature, None doesn't
     conversation_context: list[ContextNote] | None = None
     debug: bool = False  # return this request's log lines in ChatResponse.log
+    # the hub's lookups, from the cms
+    live_lookups: list[LiveLookupConfig] = []
+
+    @field_validator("live_lookups", mode="before")
+    @classmethod
+    def _drop_invalid_live_lookups(cls, value: object) -> object:
+        return valid_live_lookups(value) if isinstance(value, list) else value
 
 
 class Neo4jStageTiming(BaseModel):
@@ -180,6 +190,8 @@ class Metadata(BaseModel):
     router_subquery_count: int | None = None
     router_subquery_answered_count: int | None = None
     router_synthesis_status: str | None = None  # no_subquery_results, partial_subquery, multi_subquery, ...
+    live_lookup: str | None = None
+    live_lookup_status: str | None = None  # found, not_found, invalid_input, failed
     synthesis_type: str | None = None  # "temporal" or "topical"
     synthesis_time_window_days: int | None = None
     synthesis_chunks_used: int | None = None
@@ -212,6 +224,7 @@ class DurationKey:
     UNIFIED_CLASSIFICATION_DECOMPOSITION = "unified_classification_decomposition"
     DECOMPOSITION_TOTAL = "decomposition_total"
     ENRICHMENT_AGGREGATION = "enrichment_aggregation"
+    LIVE_LOOKUP = "live_lookup"
     INTERNAL_KB = "internal_kb"
     REPHRASING = "rephrasing"
     HYDE = "hyde"

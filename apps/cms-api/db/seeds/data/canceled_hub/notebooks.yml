@@ -1,0 +1,10 @@
+# days_ago dates each notebook and note while the hub paid, on every reseed
+- name: Listener questions
+  user: canceled-editor@example.org
+  summary: What listeners ask the bot most, to plan call-in segments around.
+  published: true
+  days_ago: 250
+- name: Election night prep
+  user: canceled-admin@example.org
+  published: false
+  days_ago: 120

@@ -28,7 +28,7 @@ from app.services import language
 from app.services.preview import generate_preview_response
 from app.services.retriever import Retriever
 from app.services.router.models import QueryIntent
-from app.services.router.rag_router import RAGRouter, _backfill_language, _reply_language
+from app.services.router.rag_router import RAGRouter, _backfill_language, _reply_language, role_description_reply
 
 
 def _chat(
@@ -356,7 +356,7 @@ class TestReplyLanguageEnforcement:
         self._llm(mock_create_chat_model, ["Olá!", "Hello!"])
         router = _make_router()
 
-        answer = await router._generate_role_description_reply(_chat(default_language="en"), lang=None)
+        answer = await role_description_reply(_chat(default_language="en"), None, router.settings)
 
         assert answer == "Hello!"
 
@@ -738,7 +738,7 @@ class TestRoleDescriptionReplyLanguage:
         mock_llm = _mock_llm(mock_create_chat_model)
         router = _make_router()
 
-        await router._generate_role_description_reply(_chat(default_language="pt"), lang=None)
+        await role_description_reply(_chat(default_language="pt"), None, router.settings)
 
         assert _lang_instruction("pt") in _system_prompt(mock_llm)
 

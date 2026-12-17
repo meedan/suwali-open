@@ -61,7 +61,7 @@ class KnowledgeService
     true
   end
 
-  def self.chat(hub_id, message_id, message_body, history = [], personalization = {}, existing_topics = [], conversation_context = nil, tuning = {})
+  def self.chat(hub_id, message_id, message_body, history = [], personalization = {}, existing_topics = [], conversation_context = nil, tuning = {}, live_lookups = nil)
     payload = {
       hub_id: hub_id.to_i,
       message_id: message_id.to_i,
@@ -73,13 +73,14 @@ class KnowledgeService
     }
     payload[:personalization] = personalization if personalization.any?
     payload[:conversation_context] = conversation_context unless conversation_context.nil?
+    payload[:live_lookups] = live_lookups unless live_lookups.nil?
 
     request("post", "chat", payload)
     # Returns job status; the answer arrives via callback
   end
 
   # No callback_url, so the Knowledge Service answers in this response and nothing is saved
-  def self.chat_preview(hub_id, message_body, personalization = {}, tuning = {})
+  def self.chat_preview(hub_id, message_body, personalization = {}, tuning = {}, live_lookups = nil)
     payload = {
       hub_id: hub_id.to_i,
       message_id: 0,
@@ -87,6 +88,7 @@ class KnowledgeService
       hub_tuning: tuning
     }
     payload[:personalization] = personalization if personalization.any?
+    payload[:live_lookups] = live_lookups unless live_lookups.nil?
 
     request("post", "chat", payload)
   end
@@ -160,9 +162,9 @@ class KnowledgeService
     end
 
     unless response.success?
-      raise TooLongMessageError, response.body if response.status == 422
+      raise TooLongMessageError, "Request to endpoint /#{endpoint} was rejected with status 422" if response.status == 422
 
-      error_message = "Request to endpoint /#{endpoint} failed with status #{response.status}: #{response.body}"
+      error_message = "Request to endpoint /#{endpoint} failed with status #{response.status}"
       LogService.log(:error, "KnowledgeService", "HTTP request failed: #{verb.upcase} /#{endpoint}/ - Status: #{response.status} - Payload: #{loggable_payload(payload)}")
       raise Error, error_message
     end

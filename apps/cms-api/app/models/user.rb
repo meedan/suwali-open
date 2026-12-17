@@ -1,4 +1,6 @@
 class User < ApplicationRecord
+  include LabelOrderable
+
   # Include default devise modules. Others available are:
   # :confirmable, :lockable, :timeoutable, :trackable and :omniauthable
   #
@@ -9,6 +11,13 @@ class User < ApplicationRecord
 
   ACTIVITY_THROTTLE = 15.minutes
   INACTIVITY_THRESHOLD = 30.days
+  # SQL is interpolated into ORDER BY, so only these columns can be sorted on
+  SORT_COLUMNS = {
+    "name" => "LOWER(NULLIF(users.name, ''))",
+    "email" => "users.email",
+    "created_at" => "users.created_at",
+    "last_active_at" => "users.last_active_at"
+  }.freeze
 
   # Falls back to created_at so a user who just signed up is not already
   # inactive. Defined once: filtering and ordering have to agree, and anything
@@ -33,6 +42,9 @@ class User < ApplicationRecord
   before_update :track_password_change, if: :will_save_change_to_encrypted_password?
 
   scope :inactive, ->(since = INACTIVITY_THRESHOLD.ago) { where("#{LAST_SEEN_AT} < ?", since) }
+  scope :ordered_by, ->(column, direction) {
+    order_by_label(SORT_COLUMNS.fetch(column.to_s, SORT_COLUMNS["created_at"]), direction)
+  }
   scope :least_recently_seen_first, -> { order(Arel.sql("#{LAST_SEEN_AT} ASC")) }
   scope :super_admins, -> { where.not(confirmed_at: nil).where.not("email LIKE '%@%@%'").where("lower(split_part(email, '@', 2)) IN (?)", super_admin_email_domains) }
 

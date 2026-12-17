@@ -137,7 +137,7 @@ const PersonalizationMain = () => {
             ) : (
               <PersonalizationOverview onAddResource={() => selectResource('new')} onSelect={select} />
             )}
-            {/* The preview answers with what is saved, so it would read as broken beside the tuning being chosen */}
+            {/* This preview answers with what is saved; tuning forms show a TuningPreview of the values being chosen instead */}
             {section?.id !== 'recentContent' && section?.id !== 'answerLength' && (
               <PersonalizationPreview
                 hubId={hub?.id || 0}

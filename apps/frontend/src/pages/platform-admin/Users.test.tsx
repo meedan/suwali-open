@@ -66,8 +66,8 @@ describe('Users', () => {
     expect(within(row).getByRole('link', { name: 'ana@example.com' })).toHaveAttribute('href', '/platform-admin/users/7');
     expect(within(row).getByRole('link', { name: 'Hub B' })).toHaveAttribute('href', '/platform-admin/hubs/5');
     expect(within(row).getByText('Awaiting confirmation')).toBeInTheDocument();
-    expect(fetchAdminUsers).toHaveBeenCalledWith({ q: '', page: 1 });
-    expect(screen.getByRole('columnheader', { name: 'Created' })).toHaveAttribute('aria-sort', 'descending');
+    expect(fetchAdminUsers).toHaveBeenCalledWith({ q: '', page: 1, sortBy: 'created_at', sortDirection: 'desc' });
+    expect(screen.getByRole('columnheader', { name: /^Created/ })).toHaveAttribute('aria-sort', 'descending');
   });
 
   it('searches from the URL and puts new searches in it, back on the first page', async () => {
@@ -76,12 +76,12 @@ describe('Users', () => {
     renderUsers('/platform-admin/users?q=ana&page=2');
 
     expect(screen.getByRole('searchbox', { name: 'Find users' })).toHaveValue('ana');
-    await waitFor(() => expect(fetchAdminUsers).toHaveBeenCalledWith({ q: 'ana', page: 2 }));
+    await waitFor(() => expect(fetchAdminUsers).toHaveBeenCalledWith({ q: 'ana', page: 2, sortBy: 'created_at', sortDirection: 'desc' }));
 
     fireEvent.change(screen.getByRole('searchbox', { name: 'Find users' }), { target: { value: ' grace ' } });
 
     await waitFor(() => expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent('?q=grace'));
-    await waitFor(() => expect(fetchAdminUsers).toHaveBeenCalledWith({ q: 'grace', page: 1 }));
+    await waitFor(() => expect(fetchAdminUsers).toHaveBeenCalledWith({ q: 'grace', page: 1, sortBy: 'created_at', sortDirection: 'desc' }));
   });
 
   it('says when no users match the search', async () => {
@@ -102,7 +102,33 @@ describe('Users', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
 
-    await waitFor(() => expect(fetchAdminUsers).toHaveBeenCalledWith({ q: '', page: 2 }));
+    await waitFor(() => expect(fetchAdminUsers).toHaveBeenCalledWith({ q: '', page: 2, sortBy: 'created_at', sortDirection: 'desc' }));
     expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent('?page=2');
+  });
+
+  it('sorts by a column from the URL, and asks for the first page of a new sort', async () => {
+    vi.mocked(fetchAdminUsers).mockResolvedValue(pageOf([buildUser()], 2, 3));
+
+    renderUsers('/platform-admin/users?q=ana&sort_by=last_active_at&sort_direction=desc&page=2');
+
+    await waitFor(() => expect(fetchAdminUsers).toHaveBeenCalledWith({ q: 'ana', page: 2, sortBy: 'last_active_at', sortDirection: 'desc' }));
+    expect(await screen.findByRole('columnheader', { name: /^Last active/ })).toHaveAttribute('aria-sort', 'descending');
+    expect(screen.getByRole('columnheader', { name: /^Created/ })).not.toHaveAttribute('aria-sort');
+
+    fireEvent.click(within(await screen.findByRole('columnheader', { name: /^Name/ })).getByRole('button', { name: 'Sort by this column' }));
+
+    await waitFor(() => expect(fetchAdminUsers).toHaveBeenCalledWith({ q: 'ana', page: 1, sortBy: 'name', sortDirection: 'asc' }));
+    expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent('?q=ana&sort_by=name&sort_direction=asc');
+  });
+
+  it('keeps the sort when the search changes', async () => {
+    vi.mocked(fetchAdminUsers).mockResolvedValue(pageOf([buildUser()]));
+
+    renderUsers('/platform-admin/users?sort_by=email&sort_direction=asc');
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find users' }), { target: { value: 'grace' } });
+
+    await waitFor(() => expect(fetchAdminUsers).toHaveBeenCalledWith({ q: 'grace', page: 1, sortBy: 'email', sortDirection: 'asc' }));
+    expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent('?sort_by=email&sort_direction=asc&q=grace');
   });
 });

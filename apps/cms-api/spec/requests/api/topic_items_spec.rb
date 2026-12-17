@@ -30,7 +30,7 @@ RSpec.describe "Topic Items API", type: :request do
 
     it "works for contributions and notebooks" do
       contribution = create(:contribution, hub: hub)
-      notebook = create(:notebook, hub: hub)
+      notebook = create(:notebook, hub: hub, user: user)
 
       post "/api/topic-items", params: {topic_id: other_topic.id, item_type: "Contribution", item_id: contribution.id}, headers: headers
       expect(response).to have_http_status(:created)
@@ -107,6 +107,24 @@ RSpec.describe "Topic Items API", type: :request do
       post "/api/topic-items", params: params.merge(topic_id: 0), headers: headers
 
       expect(response).to have_http_status(:not_found)
+    end
+
+    it "does not add a topic to a colleague's unpublished notebook" do
+      notebook = create(:notebook, hub: hub, user: create(:hub_membership, hub: hub).user)
+
+      post "/api/topic-items", params: {topic_id: other_topic.id, item_type: "Notebook", item_id: notebook.id}, headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(notebook.topic_items).to be_empty
+    end
+
+    it "adds the topic to a colleague's published notebook" do
+      notebook = create(:notebook, hub: hub, user: create(:hub_membership, hub: hub).user, published: true)
+
+      post "/api/topic-items", params: {topic_id: other_topic.id, item_type: "Notebook", item_id: notebook.id}, headers: headers
+
+      expect(response).to have_http_status(:created)
+      expect(notebook.topics).to include(other_topic)
     end
   end
 
@@ -289,6 +307,26 @@ RSpec.describe "Topic Items API", type: :request do
       delete "/api/topic-items/0", headers: headers
 
       expect(response).to have_http_status(:not_found)
+    end
+
+    it "does not remove a topic from a colleague's unpublished notebook" do
+      notebook = create(:notebook, hub: hub, user: create(:hub_membership, hub: hub).user)
+      notebook_topic_item = create(:topic_item, topic: topic, item: notebook)
+
+      delete "/api/topic-items/#{notebook_topic_item.id}", headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(TopicItem).to exist(notebook_topic_item.id)
+    end
+
+    it "does not remove a topic from a message of a conversation hidden from the list" do
+      hidden_conversation = create(:conversation, hub: hub, participant: create(:user))
+      message_topic_item = create(:topic_item, topic: topic, item: create(:message, :outgoing, conversation: hidden_conversation))
+
+      delete "/api/topic-items/#{message_topic_item.id}", headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(TopicItem).to exist(message_topic_item.id)
     end
   end
 
@@ -491,7 +529,7 @@ describe "Topic Items API" do
       response "200", "Topic removed from the item successfully" do
         let!(:user) { create(:user) }
         let!(:hub) { create(:hub, users: [user]) }
-        let!(:topic_item) { create(:topic_item, hub: hub) }
+        let!(:topic_item) { create(:topic_item, hub: hub, item: create(:notebook, hub: hub, user: user)) }
         let(:Authorization) do
           token, _ = Warden::JWTAuth::UserEncoder.new.call(user, :user, nil)
           "Bearer #{token}"

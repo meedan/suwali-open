@@ -22,14 +22,16 @@ def router() -> RAGRouter:
 
 
 def _rewrite_result(rewritten_question: str | None = None) -> _RewriteResult:
+    chat = ChatRequest(hub_id=1, message_id=1, message="Original question?")
     return _RewriteResult(
-        chat=ChatRequest(hub_id=1, message_id=1, message="Original question?"),
+        chat=chat,
         metadata=Metadata(rewritten_question=rewritten_question),
         lang="en",
         lang_confidence=0.99,
         duration_details={},
         classification=None,
         unified_decomposition_result=None,
+        original_chat=chat,
     )
 
 

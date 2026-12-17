@@ -9,7 +9,7 @@ module Api
 
       # Loaded through the polymorphic association, as Brakeman flags constantize on a param
       item = TopicItem.new(item_type: params[:item_type], item_id: params[:item_id]).item
-      raise ActiveRecord::RecordNotFound unless item
+      raise ActiveRecord::RecordNotFound unless item && readable?(item)
       hub = item.hub
       return unless require_member!(hub)
 
@@ -22,6 +22,7 @@ module Api
 
     def destroy
       topic_item = TopicItem.find(params[:id])
+      raise ActiveRecord::RecordNotFound unless readable?(topic_item.item)
       return unless require_member!(topic_item.hub)
 
       topic_item.destroy!
@@ -29,6 +30,10 @@ module Api
     end
 
     private
+
+    def readable?(item)
+      !item.class.respond_to?(:readable_by) || item.class.readable_by(current_user).exists?(item.id)
+    end
 
     def add_topic_named(hub, name)
       topic = hub.topics.named_ignoring_case(name).first

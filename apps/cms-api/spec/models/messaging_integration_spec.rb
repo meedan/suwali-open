@@ -382,4 +382,49 @@ RSpec.describe MessagingIntegration, type: :model do
       expect(integration.settings).to eq({"country" => "US"})
     end
   end
+
+  describe "WhatsApp statuses of a seeded integration" do
+    let(:credentials) { {phone_number: "+1 555 010 0000", phone_number_id: "phone_123", waba_id: "waba_123", business_token: "fake"} }
+    let(:seeded) { create(:whatsapp_messaging_integration, credentials: credentials.merge(seeded: true)) }
+
+    before { allow(WhatsappService).to receive(:new).and_return(instance_double(WhatsappService, fetch_business_verification_status: "PENDING")) }
+
+    context "in development" do
+      before { allow(Rails.env).to receive(:development?).and_return(true) }
+
+      it "reports a connected, verified number with approved templates" do
+        expect(seeded.phone_number_status).to include(status: "CONNECTED", quality_rating: "GREEN")
+        expect(seeded.business_verification_status).to eq("VERIFIED")
+        statuses = seeded.template_statuses
+        expect(statuses.size).to eq(SUPPORTED_LANGUAGES.size * Hub::TONES.size)
+        expect(statuses.pluck("status").uniq).to eq(["APPROVED"])
+        expect(WhatsappService).not_to have_received(:new)
+      end
+
+      it "reports the statuses of the scenario its fake_status names" do
+        stuck = create(:whatsapp_messaging_integration, credentials: credentials.merge(seeded: true, fake_status: "setup_problems"))
+
+        expect(stuck.phone_number_status).to include(name_status: "DECLINED")
+        expect(stuck.business_verification_status).to eq("PENDING")
+        expect(stuck.template_statuses.find { |template| template["tone"] == "journalist" }).to include("status" => "REJECTED")
+        expect(WhatsappService).not_to have_received(:new)
+      end
+
+      it "fails loudly on a scenario that doesn't exist" do
+        typo = create(:whatsapp_messaging_integration, credentials: credentials.merge(seeded: true, fake_status: "setup_problem"))
+
+        expect { typo.business_verification_status }.to raise_error(KeyError)
+      end
+
+      it "still calls WhatsApp for an integration that was not seeded" do
+        connected = create(:whatsapp_messaging_integration, credentials: credentials)
+
+        expect(connected.business_verification_status).to eq("PENDING")
+      end
+    end
+
+    it "still calls WhatsApp outside development" do
+      expect(seeded.business_verification_status).to eq("PENDING")
+    end
+  end
 end

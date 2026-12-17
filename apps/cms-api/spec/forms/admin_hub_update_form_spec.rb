@@ -138,5 +138,14 @@ RSpec.describe AdminHubUpdateForm do
         expect(form.errors.full_messages).to include(I18n.t(:error_hub_invalid_custom_limit, key: "documents"))
       end
     end
+
+    context "with allowed_features that is not a hash" do
+      it "is invalid and sets no flags" do
+        form = AdminHubUpdateForm.new(params(allowed_features: "SIGNAL"))
+        expect(form).not_to be_valid
+        expect(form.errors.full_messages).to include(I18n.t(:error_hub_unknown_feature_flag, key: "SIGNAL"))
+        expect(form.attrs).not_to have_key(:allowed_features)
+      end
+    end
   end
 end

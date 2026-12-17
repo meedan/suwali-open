@@ -20,6 +20,22 @@ class NotebookItem < ApplicationRecord
       .where.not(item_type: "Message", item_id: Message.in_deleted_conversations.select(:id))
       .where.not(item_type: "MessageCluster", item_id: clusters_here.without_live_messages.select(:id))
   }
+  # For summaries, which have no viewer: another user's notebook is private once unpublished, even inside this one
+  scope :without_others_unpublished_notebooks, -> {
+    where.not(<<~SQL.squish)
+      notebook_items.item_type = 'Notebook' AND EXISTS (
+        SELECT 1 FROM notebooks nested JOIN notebooks parent ON parent.id = notebook_items.notebook_id
+        WHERE nested.id = notebook_items.item_id AND nested.published IS NOT TRUE AND nested.user_id <> parent.user_id
+      )
+    SQL
+  }
+
+  # Both the notebook holding the item and, for a nested notebook, the item itself
+  scope :readable_by, ->(user) {
+    readable_notebooks = Notebook.readable_by(user)
+    where(notebook: readable_notebooks)
+      .where("notebook_items.item_type <> 'Notebook' OR notebook_items.item_id IN (?)", readable_notebooks.select(:id))
+  }
 
   def self.preload_items(items)
     items.group_by(&:item_type).each do |type, grouped|

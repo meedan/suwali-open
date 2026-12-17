@@ -62,7 +62,13 @@ export type AdminHubMilestones = {
   converted_to_paid_at: string | null;
 };
 
-type AdminHubDetailResponse = AdminHubDetail & { profile_picture_url: string | null; milestones: AdminHubMilestones };
+export type AdminHubFeatureFlag = {
+  name: string;
+  description: string;
+  enabled: boolean;
+};
+
+type AdminHubDetailResponse = AdminHubDetail & { profile_picture_url: string | null; milestones: AdminHubMilestones; feature_flags: AdminHubFeatureFlag[] };
 
 export const fetchAdminHubDetail = async (hubId: number): Promise<AdminHubDetailResponse> => {
   const response = await NetworkLayer.get<AdminHubDetailResponse>(`/admin/hubs/${hubId}`);
@@ -110,6 +116,8 @@ type AdminHubUpdateParams = {
   trial_ends_at?: string | null;
   trial_emails_enabled?: boolean;
   custom_limits?: HubCustomLimits | null;
+  // Only the flags to change; the backend keeps the others
+  allowed_features?: Record<string, boolean>;
 };
 
 export const createAdminHub = async (params: { name: string; plan: string }): Promise<AdminHubDetail> => {
@@ -184,8 +192,15 @@ export type AdminUsersPage = {
   pagination: { current_page: number; per_page: number; total_pages: number; total_count: number };
 };
 
-export const fetchAdminUsers = async (params: { q: string; page: number }): Promise<AdminUsersPage> => {
-  const query = new URLSearchParams({ page: String(params.page) });
+export type AdminUsersSortKey = 'name' | 'email' | 'created_at' | 'last_active_at';
+
+export const fetchAdminUsers = async (params: {
+  q: string;
+  page: number;
+  sortBy: AdminUsersSortKey;
+  sortDirection: 'asc' | 'desc';
+}): Promise<AdminUsersPage> => {
+  const query = new URLSearchParams({ page: String(params.page), sort_by: params.sortBy, sort_direction: params.sortDirection });
   if (params.q) query.set('q', params.q);
   const response = await NetworkLayer.get<AdminUsersPage>(`/admin/users?${query}`);
   return response.data;

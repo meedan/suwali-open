@@ -54,6 +54,8 @@ export type Message = {
     router_intent: 'purchase_subscribe' | 'speak_to_person' | 'question' | 'non_question' | 'location_noted',
     total_duration_ms: number,
     context_updates?: { op: 'add' | 'remove', type?: string, text: string }[],
+    question_topics_searched?: string[] | null,
+    question_topics_answered?: boolean | null,
     delivery_error?: MessageDeliveryError,
   };
   data_source_items: DataSourceItem[],

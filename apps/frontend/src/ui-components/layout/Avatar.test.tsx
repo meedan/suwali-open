@@ -38,4 +38,10 @@ describe('Avatar', () => {
 
     expect(screen.getByTitle('World desk')).toBeInTheDocument();
   });
+
+  it('leaves out the name tooltip when asked, as when the name is already shown', () => {
+    render(<Avatar kind="hub" name="World desk" hideTitle />);
+
+    expect(screen.queryByTitle('World desk')).not.toBeInTheDocument();
+  });
 });

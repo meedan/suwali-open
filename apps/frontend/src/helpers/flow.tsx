@@ -152,6 +152,7 @@ export const shouldHaveBranch = (msg: Message | undefined): boolean => {
       (
         (msg.metadata && msg.metadata.reasoning) ||
         (msg.metadata && msg.metadata.rewritten_question) ||
+        (msg.metadata && msg.metadata.question_topics_searched?.length) ||
         (msg.data_source_items_count > 0 && msg.data_source_items)
       )
     )
@@ -220,6 +221,17 @@ export const createBranchFlow = (
     });
     branchNodes.push(reasoningNode);
     branchNodeIds.push(reasoningNode.id);
+  }
+
+  if (nextMsg.metadata?.question_topics_searched?.length) {
+    const questionTopicsNode = createBranchNode({
+      id: `${nodeId}-branch-${branchIndex}`,
+      type: 'question_topics',
+      branchIndex: branchIndex++,
+      metadata: nextMsg.metadata
+    });
+    branchNodes.push(questionTopicsNode);
+    branchNodeIds.push(questionTopicsNode.id);
   }
 
   if (nextMsg.data_source_items_count) {

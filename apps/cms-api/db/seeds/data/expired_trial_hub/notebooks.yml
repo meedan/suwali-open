@@ -1,0 +1,10 @@
+# days_ago dates each notebook and note inside the trial, on every reseed
+- name: Council budget coverage
+  user: expired-trial-admin@example.org
+  summary: Questions readers sent about the proposed council budget, and what we found.
+  published: true
+  days_ago: 32
+- name: Flood recovery follow-ups
+  user: expired-trial-editor@example.org
+  published: false
+  days_ago: 13

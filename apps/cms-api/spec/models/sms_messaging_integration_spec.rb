@@ -195,6 +195,28 @@ RSpec.describe SmsMessagingIntegration, type: :model do
   end
 
   describe "#registration_status" do
+    context "for a seeded integration" do
+      let(:integration) { create(:sms_messaging_integration, active: true, credentials: {provider: "twilio", seeded: true}) }
+
+      before do
+        integration.set_setting(:registration, {"registration_type" => "us_tollfree", "country" => "US"})
+        integration.save!
+      end
+
+      it "reports approved in development, without polling the provider" do
+        allow(Rails.env).to receive(:development?).and_return(true)
+        expect(provider).not_to receive(:registration_status)
+
+        expect(integration.registration_status).to eq("approved")
+      end
+
+      it "still polls the provider outside development" do
+        allow(provider).to receive(:registration_status).and_return("pending")
+
+        expect(integration.registration_status).to eq("pending")
+      end
+    end
+
     it "is nil without a modeled regime, without polling the provider" do
       expect(provider).not_to receive(:registration_status)
       expect(integration.registration_status).to be_nil

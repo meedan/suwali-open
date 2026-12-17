@@ -85,14 +85,27 @@ Note: You'll need to update the connection settings in `tests/test_integration.p
 
 ## Test Logs
 
-All test execution logs are saved to `test-logs/` directory with timestamps:
-- `test-logs/integration_test_YYYYMMDD_HHMMSS.log`
+Each run of `bin/run-integration-tests.sh` writes three files to `test-logs/`. They share one run id, the UTC start
+time `YYYYMMDD_HHMMSS`:
 
-These logs include:
-- Service startup logs
-- Test execution output
-- All container logs from Redis, Neo4j, Knowledge API, and RQ Worker
-- Shutdown and cleanup logs
+- `integration_test_<run id>.log`: the services' logs (Redis, Neo4j, Knowledge API, RQ Worker), from startup to
+  shutdown and cleanup. It has no test results.
+- `test_runner_<run id>.log`: what the test process and the app code it calls logged, with one
+  `TEST <OUTCOME> <node id> [<phase>] <duration>` line per test (`PASSED`, `FAILED`, `SKIPPED`, `XFAILED`,
+  `XPASSED`, or `ERROR` for a setup or teardown failure), the tail of the failure text, and a closing
+  `TEST SESSION collected=… failed=… exitstatus=…` line.
+- `junit_<run id>.xml`: pytest's JUnit report of the same run.
+
+Unit runs (`-m "not integration"`) write none of these.
+
+To see which tests fail across many runs, summarize the JUnit files into a Markdown table of every test with at
+least one failure, error or skip:
+
+```bash
+python3 scripts/summarize_integration_junit.py test-logs/junit_*.xml [--since YYYYMMDD]
+```
+
+In CI the files are uploaded as the `knowledge-integration-test-logs-<attempt>` artifact.
 
 ## Test Architecture
 

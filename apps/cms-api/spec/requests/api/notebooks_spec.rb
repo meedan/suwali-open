@@ -32,6 +32,17 @@ RSpec.describe "Notebooks API", type: :request do
       expect(json["user_id"]).to eq(user.id)
     end
 
+    it "flags the summary as stale once a nested colleague's notebook is unpublished" do
+      nested = create(:notebook, hub: hub, user: create(:hub_membership, hub: hub).user, published: true)
+      create(:notebook_item, notebook: notebook, item: nested)
+      notebook.update_columns(ai_summary: "Summary", ai_summary_updated_at: 1.minute.ago)
+      nested.unpublish
+
+      get "/api/notebooks/#{notebook.id}", headers: headers
+
+      expect(JSON.parse(response.body)["summary_stale"]).to be(true)
+    end
+
     it "returns not found if user is not part of the hub" do
       another_user = create(:user, email: Faker::Internet.email)
       other_headers = auth_headers_for(another_user)
@@ -403,6 +414,81 @@ RSpec.describe "Notebooks API", type: :request do
     it "returns not found if notebook doesn't exist" do
       post "/api/notebooks/0/regenerate-ai-summary", headers: headers
       expect(response).to have_http_status(:not_found)
+    end
+  end
+
+  context "when the notebook is another member's" do
+    let(:colleague) { create(:hub_membership, hub: hub).user }
+    let(:unpublished) { create(:notebook, hub: hub, user: colleague, name: "Private") }
+    let(:published) { create(:notebook, hub: hub, user: colleague, published: true) }
+
+    it "returns not found for a colleague's unpublished notebook" do
+      get "/api/notebooks/#{unpublished.id}", headers: headers
+
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it "does not update a colleague's unpublished notebook" do
+      patch "/api/notebooks/#{unpublished.id}", params: {notebook: {name: "Renamed"}}, headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(unpublished.reload.name).to eq("Private")
+    end
+
+    it "does not delete a colleague's unpublished notebook" do
+      delete "/api/notebooks/#{unpublished.id}", headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(Notebook).to exist(unpublished.id)
+    end
+
+    it "does not regenerate the ai summary of a colleague's unpublished notebook" do
+      allow(NotebookSummaryWorker).to receive(:perform_async)
+
+      post "/api/notebooks/#{unpublished.id}/regenerate-ai-summary", headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(NotebookSummaryWorker).not_to have_received(:perform_async)
+    end
+
+    it "does not retry the sync of a colleague's unpublished notebook" do
+      unpublished.update_column(:sync_status, :error)
+      allow(KnowledgeServiceWorker).to receive(:perform_in)
+
+      post "/api/notebooks/#{unpublished.id}/retry-sync", headers: headers
+
+      expect(response).to have_http_status(:not_found)
+      expect(KnowledgeServiceWorker).not_to have_received(:perform_in)
+    end
+
+    it "returns a colleague's published notebook" do
+      get "/api/notebooks/#{published.id}", headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)["id"]).to eq(published.id)
+    end
+
+    it "updates a colleague's published notebook" do
+      patch "/api/notebooks/#{published.id}", params: {notebook: {active: false}}, headers: headers
+
+      expect(response).to have_http_status(:ok)
+      expect(published.reload).not_to be_active
+    end
+
+    it "retries the sync of a colleague's published notebook" do
+      published.update_columns(sync_status: :error, active: true)
+
+      post "/api/notebooks/#{published.id}/retry-sync", headers: headers
+
+      expect(response).to have_http_status(:accepted)
+      expect(published.reload.sync_status).to eq("pending")
+    end
+
+    it "returns a colleague's unpublished notebook to super admins" do
+      get "/api/notebooks/#{unpublished.id}", headers: auth_headers_for(create(:user, email: "admin@meedan.com"))
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)["id"]).to eq(unpublished.id)
     end
   end
 

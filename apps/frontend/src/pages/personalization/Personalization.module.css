@@ -151,6 +151,10 @@
     }
   }
 
+  .previewButton {
+    align-self: flex-start;
+  }
+
   .generateButton {
     align-self: flex-start;
     margin: 0 32px 0 16px;

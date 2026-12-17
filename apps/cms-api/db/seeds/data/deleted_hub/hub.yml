@@ -1,0 +1,12 @@
+name: Riverbend Literacy Project
+organization: Riverbend Literacy Project
+# A Hub attribute, not a column: no preloaded document, which the activity timeline leaves out anyway
+skip_data_preload: true
+plan: free
+# Not columns: signed up this many days ago and converted to paid_plan when the trial ended
+created_days_ago: 300
+paid_plan: standard
+# Not a column: canceled long enough ago that the fresh trial it got has lapsed past the deletion grace period, so the
+# seeds delete it, as the daily job would. It then exists only in the audit log, on the platform admin's Churned hubs
+# page. Seeded after every other hub, so a member who belongs to one of them keeps their account.
+deleted: true

@@ -22,6 +22,8 @@ class Notebook < ApplicationRecord
     published = where(published: true)
     user.is_admin ? published : published.by_hub_members
   }
+  # Unpublished notebooks are private to their author
+  scope :readable_by, ->(user) { user.is_admin ? all : where(user:).or(published_for(user)).accessible_by(user) }
   # The last editor is shown by name, falling back to email; notebooks nobody edited come last
   scope :ordered_by_last_editor_name, ->(direction) {
     order_by_label("(SELECT LOWER(COALESCE(NULLIF(u.name, ''), u.email)) FROM users u WHERE u.id = notebooks.last_summary_updated_by_id)", direction)
@@ -54,7 +56,10 @@ class Notebook < ApplicationRecord
       extra[:user] = user.as_json(options)
       extra[:summary_updated_by] = last_summary_updated_by.as_json(options)
     end
-    extra[:summarizable] = all_items_summarizable? if options[:include_summarizable]
+    if options[:include_summarizable]
+      extra[:summarizable] = all_items_summarizable?
+      extra[:summary_stale] = summary_stale?
+    end
     super.merge(extra)
   end
 
@@ -94,8 +99,17 @@ class Notebook < ApplicationRecord
   end
 
   def all_items_summarizable?
-    notebook_items.visible.order(created_at: :desc).limit(SUMMARY_ITEM_LIMIT)
+    notebook_items.visible.without_others_unpublished_notebooks.order(created_at: :desc).limit(SUMMARY_ITEM_LIMIT)
       .includes(:item).all? { |notebook_item| notebook_item.item&.summarizable? }
+  end
+
+  def summary_stale?
+    # A summary copied from the AI summary is as old as the AI summary
+    summarized_at = (summary.present? && summary != ai_summary) ? summary_updated_at : ai_summary_updated_at
+    return false unless summarized_at
+
+    notebook_items.where(item_type: "Notebook").where.not(id: notebook_items.without_others_unpublished_notebooks.select(:id))
+      .where("notebook_items.updated_at > ?", summarized_at).exists?
   end
 
   def title_exists?
@@ -146,6 +160,8 @@ class Notebook < ApplicationRecord
     else
       update_column(:sync_status, :pending)
       remove_from_knowledge_service
+      # Their summaries may quote this notebook, which they now hide; see summary_stale?
+      notebook_items_as_item.where.not(notebook: user.notebooks).touch_all
     end
   end
 

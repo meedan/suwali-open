@@ -1,0 +1,11 @@
+# Deleted with the hub, as they belonged to no other
+- name: Daniel Osei
+  email: deleted-admin@example.org
+  password: xyz123@@
+  password_confirmation: xyz123@@
+  admin: true
+# Keeps their account: also an editor in struggling_cso_hub
+- name: Grace Wanjiru
+  email: struggling-cso-editor@example.org
+  password: xyz123@@
+  password_confirmation: xyz123@@

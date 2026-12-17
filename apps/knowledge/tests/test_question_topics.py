@@ -152,7 +152,7 @@ async def test_router_hands_over_the_extracted_topics_the_hub_has() -> None:
         seen.append(await asyncio.to_thread(question_topics))
         return ChatResponse(answer="ok", metadata=Metadata())
 
-    rewrite = _RewriteResult(chat, Metadata(), "en", 0.9, {}, None, None)
+    rewrite = _RewriteResult(chat, Metadata(), "en", 0.9, {}, None, None, chat)
     preflight = MagicMock(spec=_PreflightResult, early_response=None, lang="en", lang_confidence=0.9)
     with (
         patch.object(router, "_preflight", AsyncMock(return_value=preflight)),

@@ -4,11 +4,6 @@
   gap: 12px;
 }
 
-.empty {
-  color: var(--text-color-secondary);
-  margin-block-start: 16px;
-}
-
 /* The editor fills the details while editing, scrolling inside itself and flush with the edges, so the footer below it stays in view */
 :global([data-editing]) .editor:global(.mdxeditor) {
   border-inline: 0;

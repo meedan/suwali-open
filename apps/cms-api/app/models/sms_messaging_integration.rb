@@ -129,6 +129,7 @@ class SmsMessagingIntegration < MessagingIntegration
   # fetched. nil when the country has no modeled regime (nothing to register) or on provider error.
   def registration_status
     return nil if registration[:registration_type].blank?
+    return "approved" if seeded_in_development?
 
     # skip_nil so a failed poll isn't cached as "unknown" for 5 minutes, blocking sends meanwhile
     Rails.cache.fetch("sms_registration_status/#{id}", expires_in: 5.minutes, skip_nil: true) do

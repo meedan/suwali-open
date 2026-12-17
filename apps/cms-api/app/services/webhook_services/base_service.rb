@@ -180,7 +180,7 @@ module WebhookServices
 
     # Same cap as topic notifications, so one entry (title + public URL) always fits one SMS
     def entry_title(document)
-      document.title.to_s.truncate(Message::NOTIFICATION_TITLE_MAX_LENGTH, separator: " ", omission: "…")
+      document.display_title.to_s.truncate(Message::NOTIFICATION_TITLE_MAX_LENGTH, separator: " ", omission: "…")
     end
 
     def handle_button_callback(callback_data, conversation, callback_payload)

@@ -8,6 +8,7 @@ import { useToast } from '@hooks/useToast';
 
 import Button from '@ui-components/input/Button';
 import CharacterCount from '@ui-components/layout/CharacterCount';
+import EmptyState from "@ui-components/layout/EmptyState";
 import Icon from '@ui-components/layout/Icon';
 import { PanelLoading } from '@ui-components/layout/LoadingIndicator';
 
@@ -160,13 +161,16 @@ const DocumentSummary = ({ summary, onSave }: DocumentSummaryProps) => {
           <MarkdownPreview className={styles.markdown} key={saved} content={saved} />
         </div>
       ) : (
-        <p className={styles.empty}>
-          <FormattedMessage
-            id="documentSummary.empty"
-            defaultMessage="No summary yet. Add one to give more context about this document."
-            description="Shown in place of the summary of a document when it has none, inviting to write one with the Edit button"
-          />
-        </p>
+        <EmptyState
+          layout="paragraph"
+          message={
+            <FormattedMessage
+              id="documentSummary.empty"
+              defaultMessage="No summary yet. Add one to give more context about this document."
+              description="Shown in place of the summary of a document when it has none, inviting to write one with the Edit button"
+            />
+          }
+        />
       )}
       <ConfirmSaveSummaryModal
         open={confirming}

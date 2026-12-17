@@ -296,6 +296,16 @@ RSpec.describe Message, type: :model do
       expect(history.last).to eq({role: "assistant", content: "I need your location first.", user_location_missing: true})
     end
 
+    it "marks a bot reply that asked for a live lookup's value" do
+      conversation = create(:conversation, participant: create(:user, email: Faker::Internet.email), platform: "internal")
+      create(:message, :incoming, conversation: conversation, body: "Where do I vote?")
+      create(:message, :outgoing, conversation: conversation, body: "What is your EPIC number?", metadata: {live_lookup_status: "invalid_input"})
+      reply = create(:message, :incoming, conversation: conversation, body: "IHM2796746")
+
+      history = reply.history_for_knowledge_service
+      expect(history.last).to eq({role: "assistant", content: "What is your EPIC number?", live_lookup_input_missing: true})
+    end
+
     it "excludes non_question_reply messages from history" do
       conversation = create(:conversation, participant: create(:user, email: Faker::Internet.email), platform: "internal")
       create(:message, :outgoing, conversation: conversation, body: "Hello there!", state: :non_question_reply)

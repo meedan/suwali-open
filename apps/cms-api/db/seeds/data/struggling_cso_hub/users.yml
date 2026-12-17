@@ -1,0 +1,9 @@
+- name: Aisha Bello
+  email: struggling-cso-admin@example.org
+  password: xyz123@@
+  password_confirmation: xyz123@@
+  admin: true
+- name: Grace Wanjiru
+  email: struggling-cso-editor@example.org
+  password: xyz123@@
+  password_confirmation: xyz123@@

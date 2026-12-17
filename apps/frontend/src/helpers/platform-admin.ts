@@ -37,17 +37,6 @@ export function formatMaxLimit(max: number | null, unlimitedLabel: string): stri
   return max !== null ? max.toLocaleString() : unlimitedLabel;
 }
 
-// Converts an ISO datetime string to a YYYY-MM-DD value for <input type="date">,
-// using UTC to match utcDateFormatOptions and what the server stores.
-export const toDateInputValue = (isoString: string): string => {
-  const d = new Date(isoString);
-  return [
-    d.getUTCFullYear(),
-    String(d.getUTCMonth() + 1).padStart(2, '0'),
-    String(d.getUTCDate()).padStart(2, '0'),
-  ].join('-');
-};
-
 export type StatusColor = 'green' | 'yellow' | 'pink';
 export type TooltipColumn = 'trial' | 'editors' | 'documents' | 'conversations';
 

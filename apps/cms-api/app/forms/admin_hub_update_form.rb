@@ -25,6 +25,7 @@ class AdminHubUpdateForm
 
   validate :parse_trial_dates
   validate :parse_custom_limits
+  validate :parse_allowed_features
 
   def parse_trial_dates
     [:trial_started_at, :trial_ends_at].each do |field|
@@ -64,5 +65,21 @@ class AdminHubUpdateForm
       end
     end
     @attrs[:custom_limits] = parsed
+  end
+
+  # Only the flags sent; the controller merges them into the hub's current allowed_features
+  def parse_allowed_features
+    return unless @raw.key?(:allowed_features)
+    raw_flags = @raw[:allowed_features]
+    unless raw_flags.is_a?(ActionController::Parameters)
+      errors.add(:base, I18n.t(:error_hub_unknown_feature_flag, key: raw_flags.to_s))
+      return
+    end
+    unknown = raw_flags.keys - Hub::FEATURE_FLAGS.keys
+    if unknown.any?
+      errors.add(:base, I18n.t(:error_hub_unknown_feature_flag, key: unknown.join(", ")))
+      return
+    end
+    @attrs[:allowed_features] = raw_flags.permit(*Hub::FEATURE_FLAGS.keys).to_h.transform_values { |val| ActiveModel::Type::Boolean.new.cast(val) == true }
   end
 end

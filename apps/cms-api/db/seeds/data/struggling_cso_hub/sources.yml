@@ -1,0 +1,7 @@
+# .invalid never resolves (RFC 2606), so every refetch fails and the source never syncs
+- name: Network news
+  source_type: rss_feed
+  config:
+      limit: 21
+      feed_url: https://news.msaada.invalid/feed.xml
+  active: true

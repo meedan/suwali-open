@@ -29,6 +29,7 @@
   }
 
   &.dataSourceItems,
+  &.questionTopics,
   &.rewriter {
     border-color: var(--color-orange-59);
     fill: var(--color-orange-59);

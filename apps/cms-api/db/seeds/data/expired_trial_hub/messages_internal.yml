@@ -1,0 +1,12 @@
+# Answered without the bot (see create_answered_message), dated days_ago inside the trial
+- body: Where do the chatbot's answers come from?
+  answer: |
+    The answers come only from your organization's own verified data, reporting and archives. The language model is given chunks of your content, and of the conversation, and draws its response directly from them.
+  sources: [Suwali FAQ]
+  days_ago: 33
+  conversation_participant: expired-trial-admin@example.org
+- body: Is what readers send the bot used to train AI models?
+  answer: No. Conversation data isn't used to train AI models.
+  sources: [Suwali FAQ]
+  days_ago: 14
+  conversation_participant: expired-trial-editor@example.org

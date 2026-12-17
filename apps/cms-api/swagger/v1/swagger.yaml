@@ -304,6 +304,23 @@ paths:
                     - second_editor_joined_at
                     - messaging_connected_at
                     - converted_to_paid_at
+                  feature_flags:
+                    type: array
+                    description: Every flag in Hub::FEATURE_FLAGS, and whether this
+                      hub has it on
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        description:
+                          type: string
+                        enabled:
+                          type: boolean
+                      required:
+                      - name
+                      - description
+                      - enabled
                 required:
                 - id
                 - name
@@ -318,6 +335,7 @@ paths:
                 - last_internal_conversation_at
                 - last_external_conversation_at
                 - milestones
+                - feature_flags
         '403':
           description: Forbidden - Not a super admin
         '401':
@@ -329,8 +347,10 @@ paths:
       security:
       - bearerAuth: []
       description: 'Super admin only. Updates sensitive hub fields: plan, trial dates,
-        and custom limits. Trial dates must be in YYYY-MM-DD format. Custom limit
-        values must be non-negative integers.'
+        custom limits and feature flags. Trial dates must be in YYYY-MM-DD format.
+        Custom limit values must be non-negative integers. allowed_features takes
+        only the flags to change, each one listed in Hub::FEATURE_FLAGS; the others
+        are kept.'
       parameters:
       - name: id
         in: path
@@ -472,6 +492,12 @@ paths:
                         documents:
                           type: integer
                           example: 2000
+                    allowed_features:
+                      type: object
+                      additionalProperties:
+                        type: boolean
+                      example:
+                        SIGNAL: true
               required:
               - hub
   "/api/admin/hubs/{id}/activity":
@@ -2670,6 +2696,12 @@ paths:
                       example: https://example.com/article
                       description: http(s) URL shown to end users under "Show more";
                         blank clears it
+                    published_at:
+                      type: string
+                      format: date
+                      example: '2026-01-15'
+                      description: When the document was published, used for recency
+                        in chatbot answers
               required:
               - document
     delete:

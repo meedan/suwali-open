@@ -37,7 +37,8 @@ module Api
     end
 
     def create
-      notebook = Notebook.find(params[:notebook_id])
+      notebook = find_readable_item(Notebook, params[:notebook_id])
+      return render json: {error: I18n.t(:error_not_found)}, status: :not_found unless notebook
       return unless require_member!(notebook.hub)
 
       item_class = ALLOWED_ITEM_TYPES[params.require(:item_type).to_s]
@@ -46,7 +47,7 @@ module Api
       return render json: {error: I18n.t(:error_not_found)}, status: :not_found unless item
       return unless require_member!(item.hub)
 
-      @item = NotebookItem.new(notebook_id: params[:notebook_id], item: item)
+      @item = NotebookItem.new(notebook: notebook, item: item)
 
       if @item.save
         render json: @item, status: :created
@@ -56,7 +57,8 @@ module Api
     end
 
     def destroy
-      @notebook = Notebook.find(params[:notebook_id])
+      @notebook = find_readable_item(Notebook, params[:notebook_id])
+      return render json: {error: I18n.t(:error_not_found)}, status: :not_found unless @notebook
       return unless require_member!(@notebook.hub)
       @item = @notebook.notebook_items.find(params[:id])
 
@@ -67,19 +69,19 @@ module Api
     private
 
     def list_items_for_notebook(notebook_id)
-      @notebook = Notebook.find(notebook_id)
-      return nil unless current_user.can_access_hub?(@notebook.hub)
+      @notebook = find_readable_item(Notebook, notebook_id)
+      return nil unless @notebook
 
-      items = @notebook.items.visible.includes(:item).order(updated_at: :desc).to_a
+      items = @notebook.items.visible.readable_by(current_user).includes(:item).order(updated_at: :desc).to_a
       NotebookItem.preload_items(items)
       items.as_json(include_item: true)
     end
 
     def list_items_for_notebook_as_item(notebook_id)
-      @notebook = Notebook.find(notebook_id)
-      return nil unless current_user.can_access_hub?(@notebook.hub)
+      @notebook = find_readable_item(Notebook, notebook_id)
+      return nil unless @notebook
 
-      items = @notebook.items_as_item.order(updated_at: :desc).to_a
+      items = @notebook.items_as_item.readable_by(current_user).order(updated_at: :desc).to_a
       NotebookItem.preload_items(items)
       items.as_json(include_item: true)
     end
@@ -88,7 +90,7 @@ module Api
       asset = find_readable_item(asset_class, asset_id)
       return nil unless asset && current_user.can_access_hub?(asset.hub)
 
-      items = asset.notebook_items.includes(:notebook).order(updated_at: :desc)
+      items = asset.notebook_items.readable_by(current_user).includes(:notebook).order(updated_at: :desc)
       items.as_json(include_notebook: true)
     end
 

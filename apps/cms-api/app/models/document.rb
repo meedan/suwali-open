@@ -77,6 +77,7 @@ class Document < ApplicationRecord
   validates :summary, length: {maximum: MAX_SUMMARY_LENGTH}
   validates :public_url, length: {maximum: MAX_PUBLIC_URL_LENGTH}, if: :public_url_changed?
   validate :public_url_must_be_http_url, if: :public_url_changed?
+  validate :published_at_must_be_a_date
   validates :external_id, uniqueness: {scope: :source_id}, allow_nil: true
   validate :check_plan_restrictions, on: :create
 
@@ -138,6 +139,14 @@ class Document < ApplicationRecord
   # collapsed to a single line.
   def content_snippet
     content.to_s.gsub(/\s+/, " ").strip.truncate(CONTENT_SNIPPET_LENGTH, separator: " ", omission: "…")
+  end
+
+  # File documents are titled with their filename
+  def display_title
+    extensions = SourceIngestors::FileConstraints::ALLOWED_EXTENSIONS
+    return title unless extensions.include?(document_type)
+
+    title.to_s.sub(/\.(#{extensions.join("|")})\z/i, "").tr("_", " ").strip.presence || title
   end
 
   def attach_file!(file_path)
@@ -211,6 +220,11 @@ class Document < ApplicationRecord
     errors.add(:public_url, :invalid) if public_url.present? && !HttpUrl.valid?(public_url)
   end
 
+  # An unparseable value casts to nil, which would silently clear the date
+  def published_at_must_be_a_date
+    errors.add(:published_at, :invalid) if published_at.nil? && published_at_before_type_cast.present?
+  end
+
   def refresh_payload
     if source.website?
       {url: metadata.to_h["url"]}
@@ -243,7 +257,7 @@ class Document < ApplicationRecord
   end
 
   def knowledge_service_sync_required?
-    super || ((saved_change_to_content? || saved_change_to_summary?) && active?)
+    super || ((saved_change_to_content? || saved_change_to_summary? || saved_change_to_published_at?) && active?)
   end
 
   def create_deleted_document

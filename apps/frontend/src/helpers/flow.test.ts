@@ -130,6 +130,23 @@ describe('createBranchFlow', () => {
     expect(exitEdge?.target).toBe('msg-2');
   });
 
+  it('puts the question topics node between the rewriter and the data sources', () => {
+    const nodes: Node[] = [];
+    const edges: Edge[] = [];
+
+    const nextMsg = {
+      state: 'bot_message',
+      metadata: { reasoning: 'blabla', question_topics_searched: ['Elections'], question_topics_answered: true },
+      data_source_items_count: 1,
+      data_source_items: [{ id: 1 }],
+    } as Message;
+
+    createBranchFlow('msg-1', nextMsg, 'msg-2', 100, nodes, edges);
+
+    const types = nodes.filter(n => n.type === 'branchNode').map(n => n.data.type);
+    expect(types).toEqual(['rewriter', 'question_topics', 'data_source_items']);
+  });
+
   it('creates direct edge between source and target when there are no branch nodes to create', () => {
     const nodes: Node[] = [];
     const edges: Edge[] = [];

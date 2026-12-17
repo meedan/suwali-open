@@ -1,0 +1,12 @@
+# inactive_days dates each account inside the trial: created a week before it was last active
+- name: Amara Okafor
+  email: expired-trial-admin@example.org
+  password: xyz123@@
+  password_confirmation: xyz123@@
+  admin: true
+  inactive_days: 30
+- name: Tomás Rivera
+  email: expired-trial-editor@example.org
+  password: xyz123@@
+  password_confirmation: xyz123@@
+  inactive_days: 12

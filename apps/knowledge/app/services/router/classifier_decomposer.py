@@ -24,6 +24,7 @@ from app.services.router.classifier import (
     location_verdict_pending,
 )
 from app.services.router.decomposer import LLMDecompositionOutput, QueryDecomposer
+from app.services.router.live_lookup_classification import live_lookup_steps, live_lookup_verdict_pending
 from app.services.router.models import (
     ClassificationResult,
     DecompositionResult,
@@ -127,7 +128,7 @@ You have thirteen jobs:
         + SOURCE_ROUTING
         + """
 
-"""
+{live_lookup_steps}"""
         + TEMPORAL_CLASSIFICATION
         + """
 
@@ -196,8 +197,11 @@ Provisional detected language (statistical guess, may be wrong): {language}
         context: QueryContext,
     ) -> tuple[ClassificationResult, DecompositionResult]:
         heuristic_result = self._classifier._classify_with_heuristics(query)
-        if heuristic_result is not None and location_verdict_pending(heuristic_result, context):
-            logger.debug("Unified classifier-decomposer: heuristic verdict cannot judge location dependence; using LLM")
+        if heuristic_result is not None and (
+            location_verdict_pending(heuristic_result, context)
+            or live_lookup_verdict_pending(heuristic_result, self.settings.live_lookups)
+        ):
+            logger.debug("Unified classifier-decomposer: heuristic verdict cannot judge location or lookups; using LLM")
             heuristic_result = None
         if heuristic_result is not None:
             logger.debug(f"Unified classifier-decomposer: heuristics matched, intent={heuristic_result.intent.value}")
@@ -280,6 +284,7 @@ Provisional detected language (statistical guess, may be wrong): {language}
             "language": context.detected_language or "unknown",
             "election_steps": election_steps(context),
             **election_clauses(context),
+            "live_lookup_steps": live_lookup_steps(self.settings.live_lookups),
             "output_format": output_format,
         }
 
@@ -324,7 +329,10 @@ Provisional detected language (statistical guess, may be wrong): {language}
             raise RuntimeError("Unified classifier-decomposer retry loop ended without a result")
 
         classification = QueryClassifier.build_result_from_llm(
-            query, result.classification, election_guardrails=context.hub_tuning.election_guardrails
+            query,
+            result.classification,
+            election_guardrails=context.hub_tuning.election_guardrails,
+            live_lookups=self.settings.live_lookups,
         )
         decomposition = self._build_decomposition_result(query, result, classification)
 

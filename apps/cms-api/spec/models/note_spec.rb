@@ -128,4 +128,28 @@ RSpec.describe Note, type: :model do
       expect(note.errors[:base]).to include(I18n.t(:error_plan_restriction_trial_expired))
     end
   end
+
+  describe ".readable_by" do
+    let(:hub) { create(:hub) }
+    let(:viewer) { create(:hub_membership, hub: hub).user }
+    let(:colleague) { create(:hub_membership, hub: hub).user }
+
+    it "includes notes of the viewer's own notebooks" do
+      own_note = create(:note, notebook: create(:notebook, hub: hub, user: viewer))
+
+      expect(Note.readable_by(viewer)).to include(own_note)
+    end
+
+    it "includes notes of a colleague's published notebook" do
+      published_note = create(:note, notebook: create(:notebook, hub: hub, user: colleague, published: true))
+
+      expect(Note.readable_by(viewer)).to include(published_note)
+    end
+
+    it "excludes notes of a colleague's unpublished notebook" do
+      private_note = create(:note, notebook: create(:notebook, hub: hub, user: colleague))
+
+      expect(Note.readable_by(viewer)).not_to include(private_note)
+    end
+  end
 end

@@ -111,7 +111,7 @@ export function App() {
         }
 
         if (isAdmin) {
-          const currentHubId = user.hubs?.find((h) => h.hub_membership?.approved)?.id;
+          const currentHubId = session.currentHubId();
           const setupSkipped = currentHubId ? localStorage.getItem(`hub_setup_skipped_${currentHubId}`) === 'true' : false;
           const isOnConversation = startsWithHubPath(location.pathname, '/conversations/');
           if (!hubSetupComplete && !setupSkipped && !isOnConversation) {

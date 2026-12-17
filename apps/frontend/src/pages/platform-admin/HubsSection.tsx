@@ -7,9 +7,27 @@ import type { AdminHub } from '@services/AdminService';
 
 import EmptyState from '@ui-components/layout/EmptyState';
 
+import { SortableHeaderCell } from '@components/SortableHeader';
+
 import HubFilterControls from './HubFilterControls';
 import HubTableRow from './HubTableRow';
 import adminStyles from './PlatformAdmin.module.css';
+import useAdminSort, { type SortColumns, sortRows } from './useAdminSort';
+
+// Plan, the limits and the activity columns aren't sortable: plans have no order, and the others show a limit or a
+// status rather than the value they would sort by
+const SORT_COLUMNS: SortColumns<'name' | 'users_count' | 'active_external_users_count' | 'sources_count' | 'documents_count' | 'created_at'> = {
+  name: 'asc',
+  users_count: 'desc',
+  active_external_users_count: 'desc',
+  sources_count: 'desc',
+  documents_count: 'desc',
+  created_at: 'desc',
+};
+
+// Hubs on a trial show no end-user count, so they go last rather than among the hubs with none
+const sortValue = (hub: AdminHub, sortBy: keyof typeof SORT_COLUMNS) =>
+  sortBy === 'active_external_users_count' && hub.trial_active && hub.plan !== 'free_unrestricted' ? null : hub[sortBy];
 
 interface HubsSectionProps {
   hubs: AdminHub[] | undefined;
@@ -19,6 +37,7 @@ const HubsSection = ({ hubs }: HubsSectionProps) => {
   const [hubStatusFilter, setHubStatusFilter] = useState<HubStatusFilter>('all');
   const [hubPlanFilter, setHubPlanFilter] = useState<HubPlanFilter>('all');
   const [hubSearch, setHubSearch] = useState('');
+  const { sortBy, sortDirection, headerProps } = useAdminSort(SORT_COLUMNS, 'created_at');
 
   const hubCounts = useMemo(() => ({
     statuses: {
@@ -56,8 +75,8 @@ const HubsSection = ({ hubs }: HubsSectionProps) => {
         h.name.toLowerCase().includes(term)
       );
     }
-    return result;
-  }, [hubs, hubStatusFilter, hubPlanFilter, hubSearch]);
+    return sortRows(result, hub => sortValue(hub, sortBy), sortDirection);
+  }, [hubs, hubStatusFilter, hubPlanFilter, hubSearch, sortBy, sortDirection]);
 
   return (
     <section>
@@ -76,13 +95,13 @@ const HubsSection = ({ hubs }: HubsSectionProps) => {
         <table>
           <thead>
             <tr>
-              <th rowSpan={2}>
+              <SortableHeaderCell rowSpan={2} {...headerProps('name')}>
                 <FormattedMessage
                   id="global.name"
                   defaultMessage="Name"
                   description="Reusable label for item name"
                 />
-              </th>
+              </SortableHeaderCell>
               <th rowSpan={2}>
                 <FormattedMessage
                   id="admin.hubsTablePlan"
@@ -90,20 +109,20 @@ const HubsSection = ({ hubs }: HubsSectionProps) => {
                   description="Column header for hub plan in the hubs table"
                 />
               </th>
-              <th rowSpan={2}>
+              <SortableHeaderCell rowSpan={2} {...headerProps('users_count')}>
                 <FormattedMessage
                   id="admin.hubsTableUsers"
                   defaultMessage="People"
                   description="Column header for user count in the hubs table"
                 />
-              </th>
-              <th rowSpan={2}>
+              </SortableHeaderCell>
+              <SortableHeaderCell rowSpan={2} {...headerProps('active_external_users_count')}>
                 <FormattedMessage
                   id="admin.hubsTableMonthlyContacts"
                   defaultMessage="Active end-users"
                   description="Column header for monthly active end-users in the hubs table"
                 />
-              </th>
+              </SortableHeaderCell>
               <th className={adminStyles.colGroupHeader} colSpan={3}>
                 <FormattedMessage
                   id="admin.hubsTablePlanLimits"
@@ -118,13 +137,13 @@ const HubsSection = ({ hubs }: HubsSectionProps) => {
                   description="Reusable label for Conversations page or list title"
                 />
               </th>
-              <th className={adminStyles.dateColumn} rowSpan={2}>
+              <SortableHeaderCell className={adminStyles.dateColumn} rowSpan={2} {...headerProps('created_at')}>
                 <FormattedMessage
                   id="admin.hubsTableCreatedAt"
                   defaultMessage="Created"
                   description="Column header for creation date in the hubs table"
                 />
-              </th>
+              </SortableHeaderCell>
               <th className={adminStyles.enterHub} rowSpan={2} />
             </tr>
             <tr>
@@ -134,18 +153,20 @@ const HubsSection = ({ hubs }: HubsSectionProps) => {
                 description="Reusable label for messages list or count"
                 tagName="th"
               />
-              <FormattedMessage
-                id="global.dataSources"
-                defaultMessage="Data sources"
-                description="Reusable label for Data Sources page or list title"
-                tagName="th"
-              />
-              <FormattedMessage
-                id="global.documents"
-                defaultMessage="Documents"
-                description="Reusable label for documents page or list title"
-                tagName="th"
-              />
+              <SortableHeaderCell {...headerProps('sources_count')}>
+                <FormattedMessage
+                  id="global.dataSources"
+                  defaultMessage="Data sources"
+                  description="Reusable label for Data Sources page or list title"
+                />
+              </SortableHeaderCell>
+              <SortableHeaderCell {...headerProps('documents_count')}>
+                <FormattedMessage
+                  id="global.documents"
+                  defaultMessage="Documents"
+                  description="Reusable label for documents page or list title"
+                />
+              </SortableHeaderCell>
               <th className={adminStyles.noTextColumn}>
                 <FormattedMessage
                   id="admin.hubsTableInternalActivity"

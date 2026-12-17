@@ -190,6 +190,43 @@ def _counting_model(messages: list[AIMessage]) -> tuple[RunnableLambda[object, A
 
 
 class TestStructuredInvokeTruncation:
+    def test_truncation_logs_usage_and_metric(self) -> None:
+        model, _calls = _counting_model(
+            [
+                AIMessage(
+                    content="",
+                    response_metadata={"finish_reason": "length"},
+                    usage_metadata={
+                        "input_tokens": 10,
+                        "output_tokens": 200,
+                        "total_tokens": 210,
+                        "output_token_details": {"reasoning": 200},
+                    },
+                )
+            ]
+        )
+
+        with (
+            patch("app.core.llm_retry.logger") as mock_logger,
+            patch("app.core.llm_retry.publish_metric") as mock_metric,
+            pytest.raises(TruncatedCompletionError),
+        ):
+            invoke_with_output_retry(
+                {"q": "hi"},
+                prompt=PromptTemplate.from_template("{q}"),
+                model=model,
+                parser=PydanticOutputParser(pydantic_object=_Parsed),
+                component="Ingestor classifier",
+            )
+
+        mock_logger.warning.assert_called_once()
+        message = mock_logger.warning.call_args.args[0]
+        assert message.startswith("Ingestor classifier completion truncated (finish_reason=length")
+        assert "'output_tokens': 200" in message
+        assert "'reasoning_tokens': 200" in message
+        assert "'visible_chars': 0" in message
+        mock_metric.assert_called_once_with("llm.truncated", 1, unit="Count", hub_id=None)
+
     def test_length_finish_reason_not_retried(self) -> None:
         model, calls = _counting_model(
             [AIMessage(content='{"answer": "cut off', response_metadata={"finish_reason": "length"})]

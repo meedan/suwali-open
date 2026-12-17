@@ -210,6 +210,27 @@ RSpec.describe "Documents API", type: :request do
       expect(document1.ai_summary).to eq("AI summary")
     end
 
+    it "updates the published_at from a date" do
+      patch "/api/documents/#{document1.id}", params: {document: {published_at: "2026-01-15"}}, headers: headers
+      expect(response).to have_http_status(:ok)
+      expect(document1.reload.published_at).to eq(Time.utc(2026, 1, 15))
+    end
+
+    it "keeps the published_at time from the source when another field is updated" do
+      document1.update!(published_at: Time.utc(2026, 1, 16, 4, 30))
+      patch "/api/documents/#{document1.id}", params: {document: {summary: "User summary"}}, headers: headers
+      expect(response).to have_http_status(:ok)
+      expect(document1.reload.published_at).to eq(Time.utc(2026, 1, 16, 4, 30))
+    end
+
+    it "refuses a published_at that is not a date, keeping the current one" do
+      document1.update!(published_at: Time.utc(2025, 6, 1))
+      patch "/api/documents/#{document1.id}", params: {document: {published_at: "2026-13-45"}}, headers: headers
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(JSON.parse(response.body)["errors"]).to be_present
+      expect(document1.reload.published_at).to eq(Time.utc(2025, 6, 1))
+    end
+
     it "updates the public_url" do
       patch "/api/documents/#{document1.id}", params: {document: {public_url: "https://example.com/page"}}, headers: headers
       expect(response).to have_http_status(:ok)
@@ -710,6 +731,12 @@ describe "Documents API" do
                 maxLength: 1000,
                 example: "https://example.com/article",
                 description: "http(s) URL shown to end users under \"Show more\"; blank clears it"
+              },
+              published_at: {
+                type: :string,
+                format: :date,
+                example: "2026-01-15",
+                description: "When the document was published, used for recency in chatbot answers"
               }
             }
           }

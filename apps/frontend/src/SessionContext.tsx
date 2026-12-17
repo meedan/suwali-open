@@ -105,6 +105,12 @@ const SessionProvider = ({ children }: SessionProviderProps) => {
     fetchMe().then(setUser).catch(() => {});
   }, [user, urlHubId, resolvedHubId, hubError]);
 
+  // A hub of the user's own that loads from the URL becomes the one they return to; a super-admin guest's visit doesn't
+  useEffect(() => {
+    if (!user || urlHubId === null || fetchedHub?.id !== urlHubId) return;
+    if (user.hubs?.some(h => h.id === urlHubId)) storeHubId(user.id, urlHubId);
+  }, [user, urlHubId, fetchedHub]);
+
   // undefined = still loading, null = user has no hub
   const currentHub = (): Hub | null | undefined => {
     if (!resolvedHubId) return null;

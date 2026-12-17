@@ -11,10 +11,11 @@ import boto3
 import sentry_sdk
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import BaseMessage
-from langchain_core.outputs import LLMResult
+from langchain_core.outputs import ChatGeneration, LLMResult
 from loguru import logger
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.starlette import StarletteIntegration
+from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 
 from app.core.config import Config
 from app.core.debug_log import TRUNCATE
@@ -104,6 +105,8 @@ def setup_sentry(env: str) -> None:
             dsn=sentry_dsn,
             environment=env,
             send_default_pii=True,
+            # recursive, since live lookup secrets sit deep in chat request bodies and in stack locals
+            event_scrubber=EventScrubber(denylist=[*DEFAULT_DENYLIST, "secrets"], recursive=True),
             traces_sample_rate=0.2,
             profile_session_sample_rate=0.2,
             profile_lifecycle="trace",
@@ -132,16 +135,33 @@ def format_llm_messages(messages: Iterable[Any]) -> str:
     return "\n".join(lines)
 
 
-def log_llm_call(model_name: str, prompt: str, response: str, *, duration_seconds: float | None = None) -> None:
+def log_llm_call(
+    model_name: str,
+    prompt: str,
+    response: str,
+    *,
+    duration_seconds: float | None = None,
+    usage: dict[str, Any] | None = None,
+) -> None:
     """Log the full prompt/response of an LLM call via the console logger, shipped to CloudWatch."""
     duration = f"{duration_seconds:.2f}s" if duration_seconds is not None else "n/a"
     logger.bind(**{TRUNCATE: True}).info(
-        "LLM call model={} duration={}\n--- prompt ---\n{}\n--- response ---\n{}",
+        "LLM call model={} duration={} usage={}\n--- prompt ---\n{}\n--- response ---\n{}",
         model_name,
         duration,
+        usage if usage else "n/a",
         prompt,
         response,
     )
+
+
+def _generation_usage(response: LLMResult) -> dict[str, Any] | None:
+    """Token usage of the first chat generation, with output_token_details.reasoning where the provider reports it."""
+    first = next((generation for batch in response.generations for generation in batch), None)
+    if not isinstance(first, ChatGeneration):
+        return None
+    usage = getattr(first.message, "usage_metadata", None)
+    return dict(usage) if usage else None
 
 
 class LLMLoggingHandler(BaseCallbackHandler):
@@ -180,7 +200,13 @@ class LLMLoggingHandler(BaseCallbackHandler):
 
         model_name, prompt, start_time = self._pending.pop(run_id, ("unknown", "", time.perf_counter()))
         text = "\n---\n".join(generation.text for batch in response.generations for generation in batch)
-        log_llm_call(model_name, prompt, text, duration_seconds=time.perf_counter() - start_time)
+        log_llm_call(
+            model_name,
+            prompt,
+            text,
+            duration_seconds=time.perf_counter() - start_time,
+            usage=_generation_usage(response),
+        )
 
     def on_llm_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
         if not self.enabled:

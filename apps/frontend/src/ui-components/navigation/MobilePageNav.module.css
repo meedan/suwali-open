@@ -17,6 +17,20 @@
   }
 }
 
+.mobileMenuBody {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.mobileMainPageNav .mobileHub {
+  padding: 24px 24px 0;
+}
+
+.mobileMainPageNav .mobileHubList {
+  padding: 24px;
+}
+
 .mobileMainPageNav nav {
   padding: 24px;
   width: 100%;

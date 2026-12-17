@@ -90,6 +90,9 @@
 }
 
 .usageRowWarning {
+  border-radius: var(--border-radius-12);
+  padding-block: 6px;
+  padding-inline: 6px 8px;
 
   /* Extra specificity so it wins over the button's own theme colors */
   &.usageRow {

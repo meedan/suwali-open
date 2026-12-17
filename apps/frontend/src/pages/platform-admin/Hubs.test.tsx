@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { ToastProvider } from '@hooks/useToast';
 
@@ -154,5 +154,28 @@ describe('Hubs', () => {
 
     expect(screen.queryByRole('link', { name: 'Acme Pink' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Acme Hub' })).toBeInTheDocument();
+  });
+
+  it('sorts hubs by a column from its header, keeping the filters', () => {
+    const few = { ...mockHub, id: 1, name: 'Few Hub', documents_count: 2, active_external_users_count: 4, created_at: '2024-03-01T00:00:00Z' };
+    const many = { ...mockHub, id: 2, name: 'Many Hub', documents_count: 90, active_external_users_count: 0, created_at: '2024-02-01T00:00:00Z' };
+    // Its end-user count is hidden during the trial, so it doesn't sort among the hubs with none
+    const trial = { ...mockHub, id: 3, name: 'Trial Hub', documents_count: 40, trial_active: true, active_external_users_count: 0, created_at: '2024-01-01T00:00:00Z' };
+    vi.mocked(useQuery).mockReturnValue(hubsQuery([trial, many, few]));
+    const hubNames = () => screen.getAllByRole('link', { name: / Hub$/ }).map(link => link.textContent);
+    const sortBy = (column: RegExp) => fireEvent.click(within(screen.getByRole('columnheader', { name: column })).getByRole('button', { name: 'Sort by this column' }));
+
+    renderWithProviders(<Hubs />);
+
+    expect(hubNames()).toEqual(['Few Hub', 'Many Hub', 'Trial Hub']);
+
+    sortBy(/^Documents/);
+    expect(hubNames()).toEqual(['Many Hub', 'Trial Hub', 'Few Hub']);
+
+    sortBy(/^Active end-users/);
+    expect(hubNames()).toEqual(['Few Hub', 'Many Hub', 'Trial Hub']);
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find hubs' }), { target: { value: 'm' } });
+    expect(hubNames()).toEqual(['Many Hub']);
   });
 });

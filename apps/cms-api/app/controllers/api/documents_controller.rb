@@ -63,7 +63,7 @@ module Api
     end
 
     def update_params
-      params.require(:document).permit(:active, :priority_tier, :summary, :public_url)
+      params.require(:document).permit(:active, :priority_tier, :summary, :public_url, :published_at)
     end
 
     def custom_filter_mappings

@@ -6,6 +6,7 @@ from loguru import logger
 
 from app.core.hub_config import HubConfig, current_hub_config
 from app.models.chat import ChatRequest
+from app.services.live_lookup_retriever import LiveLookupPassage
 from app.services.retriever import Retriever
 from app.services.router.handler import KnowledgeHandler
 from app.services.router.models import HandlerResult, KnowledgeSource, QueryContext
@@ -32,6 +33,7 @@ class InternalKBHandler(KnowledgeHandler):
         enable_rephrasing: bool | None = kwargs.get("enable_rephrasing")
         enable_hyde: bool | None = kwargs.get("enable_hyde")
         status_callback: Callable[[str], None] | None = kwargs.get("status_callback")
+        live_lookup_passage: LiveLookupPassage | None = kwargs.get("live_lookup_passage")
 
         logger.info(f"InternalKBHandler processing query for hub {context.hub_id}")
         if enrichment_facts:
@@ -61,6 +63,7 @@ class InternalKBHandler(KnowledgeHandler):
                 person_names=context.person_entities or None,
                 place_names=context.place_entities or None,
                 status_callback=status_callback,
+                live_lookup_passage=live_lookup_passage,
                 question_topics=context.question_topics,
             )
             response = retriever.run()

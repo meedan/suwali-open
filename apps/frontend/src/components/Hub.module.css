@@ -1,12 +1,15 @@
 .hub {
   align-items: center;
+  cursor: pointer;
   display: flex;
   gap: 8px;
 
   .hubAvatar {
     transition: var(--hover-transition);
 
-    a:hover & {
+    a:hover &,
+    button:focus-visible &,
+    button:hover & {
       background-color: var(--list-item-active-background-color);
     }
   }
@@ -34,10 +37,22 @@
   }
 }
 
+.chevron {
+  font-size: var(--icon-size-16);
+}
+
 .hubAvatarLoading {
   background-color: var(--background-color-bg0);
   border: solid 1px var(--border-color-panel);
   border-radius: var(--border-radius-8);
   height: var(--icon-size-36);
   width: var(--icon-size-36);
+}
+
+.hubList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
 }

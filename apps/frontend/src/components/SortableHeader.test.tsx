@@ -1,9 +1,9 @@
 import { IntlProvider } from 'react-intl';
 import { MemoryRouter, useLocation } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import SortableHeader from './SortableHeader';
+import SortableHeader, { SortableHeaderCell } from './SortableHeader';
 
 const Search = () => <output>{useLocation().search}</output>;
 
@@ -58,5 +58,36 @@ describe('SortableHeader', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sort by this column' }));
     expect(screen.getByRole('columnheader', { name: /Column/ })).toHaveAttribute('aria-sort', 'ascending');
     expect(screen.getByRole('status')).toHaveTextContent('sort_direction=asc');
+  });
+});
+
+describe('SortableHeaderCell', () => {
+  const renderCell = (props: Partial<React.ComponentProps<typeof SortableHeaderCell>> = {}) => {
+    const onSort = vi.fn();
+    render(
+      <IntlProvider locale="en" messages={{}}>
+        <table>
+          <thead>
+            <tr>
+              <SortableHeaderCell defaultDirection="desc" onSort={onSort} rowSpan={2} {...props}>Column</SortableHeaderCell>
+            </tr>
+          </thead>
+        </table>
+      </IntlProvider>,
+    );
+    return onSort;
+  };
+
+  it('sorts an unsorted column in its own default direction', () => {
+    const onSort = renderCell();
+    expect(screen.getByRole('columnheader', { name: /Column/ })).toHaveAttribute('rowspan', '2');
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by this column' }));
+    expect(onSort).toHaveBeenCalledWith('desc');
+  });
+
+  it('flips the direction of the sorted column', () => {
+    const onSort = renderCell({ sortedDirection: 'desc' });
+    fireEvent.click(screen.getByRole('button', { name: 'Sort ascending' }));
+    expect(onSort).toHaveBeenCalledWith('asc');
   });
 });

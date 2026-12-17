@@ -12,8 +12,17 @@ import { buildTuningSuggestions } from '@root/test/fixtures/tuningSuggestions';
 
 import RecentContentForm from './RecentContentForm';
 
+// Which months a window covers depends on the day of the month, so the arrow-key test failed on some days
+vi.useFakeTimers({ toFake: ['Date'] });
+vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+
 vi.mock('@services/HubService', () => ({
   updateHubTuning: vi.fn(),
+}));
+
+// The preview has its own tests; here only the unsaved tuning each form hands it matters
+vi.mock('./TuningPreview', () => ({
+  default: ({ tuning }: { tuning: object }) => <output aria-label="Preview tuning">{JSON.stringify(tuning)}</output>,
 }));
 
 // The chart needs a real layout to draw; its slider, passed in as its control, is what the admin sets
@@ -21,10 +30,10 @@ vi.mock('./ContentAgeChart', () => ({
   default: ({ control }: { control: React.ReactNode }) => <div>{control}</div>,
 }));
 
-const overThreshold = { code: 'documents_over_threshold' as const, data: { documents_count: 240, threshold: 100 } };
+const citedRecently = { code: 'cited_documents_within_window' as const, data: { citations_count: 40, dated_citations_count: 40, answers_count: 20, window_days: 90, percent: 85 } };
 
 const preferRecent = (overrides: Partial<TuningSuggestions> = {}) => buildTuningSuggestions({
-  recency_first: { value: true, reasons: [overThreshold] },
+  recency_first: { value: true, reasons: [citedRecently] },
   ...overrides,
 });
 
@@ -67,8 +76,8 @@ describe('RecentContentForm', () => {
 
       expect(screen.getByText('Recommended for your chatbot')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Save recent content' })).toBeEnabled();
-      expect(screen.getByText('240')).toBeInTheDocument();
-      expect(screen.getByText(/With more than 100, recent documents can get lost/)).toBeInTheDocument();
+      expect(screen.getByText('85%')).toBeInTheDocument();
+      expect(screen.getByText(/of the documents cited in recent answers were published less than/)).toBeInTheDocument();
     });
 
     it('saves only the part that changed', async () => {
@@ -98,14 +107,14 @@ describe('RecentContentForm', () => {
       expect(screen.getByRole('button', { name: 'Save recent content' })).toBeEnabled();
     });
 
-    it('waits for data while the setting only matches the fallback on document count', () => {
+    it('recommends nothing while answers cite too few documents', () => {
       renderForm({ tuning: {} }, buildTuningSuggestions());
 
       expect(screen.getByText('Not enough data yet')).toBeInTheDocument();
       expect(screen.queryByText('Your settings match your data')).not.toBeInTheDocument();
       expect(screen.queryByText('Recommended')).not.toBeInTheDocument();
-      // the reason, not the explanation under "Based on…", which repeats the threshold
-      expect(screen.getByText(/once you have more than 100\.$/)).toBeInTheDocument();
+      expect(screen.getByText(/We recommend settings once there are 20\.$/)).toBeInTheDocument();
+      expect(screen.queryByText(/documents in your hub/)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Use recommended option' })).not.toBeInTheDocument();
     });
 
@@ -152,6 +161,24 @@ describe('RecentContentForm', () => {
       await waitFor(() => expect(updateHubTuning).toHaveBeenCalledWith(1, { recency_first: true, recency_window_days: 90, max_content_age_days: 730 }));
     });
 
+    it('previews answers with every part as set, before it is saved', () => {
+      renderForm({ tuning: {} }, suggestions);
+
+      expect(screen.getByRole('status', { name: 'Preview tuning' }))
+        .toHaveTextContent('{"recency_first":true,"recency_window_days":90,"max_content_age_days":730}');
+      expect(updateHubTuning).not.toHaveBeenCalled();
+    });
+
+    it('previews with what counts as recent kept within the cut-off, as the API requires', () => {
+      renderForm({ tuning: { recency_window_days: 365 } }, buildTuningSuggestions({
+        max_content_age_days: { value: 180, reasons: [] },
+        documents_by_month: threeYears,
+      }));
+
+      expect(screen.getByRole('status', { name: 'Preview tuning' }))
+        .toHaveTextContent('{"recency_first":false,"max_content_age_days":180,"recency_window_days":180}');
+    });
+
     it('moves both handles back to the current settings', () => {
       renderForm({ tuning: {} }, suggestions);
 
@@ -160,6 +187,18 @@ describe('RecentContentForm', () => {
       expect(screen.getByRole('slider', { name: 'Oldest content to use' })).toHaveAttribute('aria-valuetext', 'Use all content, however old');
       expect(screen.getByRole('slider', { name: 'What counts as recent' })).toHaveAttribute('aria-valuetext', 'All content equally');
       expect(screen.getByRole('button', { name: 'Save recent content' })).toBeDisabled();
+    });
+
+    it('offers no recommended preset while answers cite too few documents', () => {
+      const fallback = buildTuningSuggestions({
+        recency_first: { value: true, reasons: buildTuningSuggestions().recency_first.reasons },
+        documents_by_month: threeYears,
+      });
+      renderForm({ tuning: { recency_first: false } }, fallback);
+
+      expect(screen.getByText('Not enough data yet')).toBeInTheDocument();
+      expect(screen.getByRole('radio', { name: 'Recommended' })).toBeDisabled();
+      expect(screen.queryByRole('button', { name: 'Use recommended option' })).not.toBeInTheDocument();
     });
 
     it('moves a handle a month at a time with the arrow keys', () => {

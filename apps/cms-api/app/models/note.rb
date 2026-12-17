@@ -9,6 +9,8 @@ class Note < ApplicationRecord
 
   has_one :notebook_item, as: :item
 
+  scope :readable_by, ->(user) { where(notebook: Notebook.readable_by(user)) }
+
   validates :title, presence: true
   validates :content, presence: true
 

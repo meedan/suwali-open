@@ -17,7 +17,7 @@ on:
         type: string
         default: ""
     secrets:
-      SLACK_WEBHOOK_URL:
+      SLACK_CI_NOTIFICATIONS_WEBHOOK:
         required: false
 
 jobs:
@@ -27,7 +27,7 @@ jobs:
     steps:
       - name: Post workflow result to Slack
         env:
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_CI_NOTIFICATIONS_WEBHOOK: ${{ secrets.SLACK_CI_NOTIFICATIONS_WEBHOOK }}
           STATUS: ${{ inputs.status }}
           WORKFLOW_NAME: ${{ inputs.workflow-name }}
           EXTRA: ${{ inputs.extra }}
@@ -38,8 +38,8 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REPO: ${{ github.repository }}
         run: |
-          if [ -z "$SLACK_WEBHOOK_URL" ]; then
-            echo "SLACK_WEBHOOK_URL is not set; skipping Slack notification"
+          if [ -z "$SLACK_CI_NOTIFICATIONS_WEBHOOK" ]; then
+            echo "SLACK_CI_NOTIFICATIONS_WEBHOOK is not set; skipping Slack notification"
             exit 0
           fi
 
@@ -109,4 +109,4 @@ jobs:
             }' | curl --fail-with-body -sS -X POST \
               -H 'Content-type: application/json' \
               --data @- \
-              "$SLACK_WEBHOOK_URL"
+              "$SLACK_CI_NOTIFICATIONS_WEBHOOK"

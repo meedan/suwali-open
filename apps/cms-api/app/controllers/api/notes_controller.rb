@@ -1,7 +1,8 @@
 module Api
   class NotesController < AuthenticatedController
     def index
-      notebook = Notebook.find(params[:notebook_id])
+      notebook = Notebook.readable_by(current_user).find_by(id: params[:notebook_id].to_i)
+      return render json: {error: I18n.t(:error_not_found)}, status: :not_found unless notebook
       return unless require_member!(notebook.hub)
 
       notes = Note.where(notebook_id: params[:notebook_id].to_i).order(title: :asc)
@@ -9,7 +10,8 @@ module Api
     end
 
     def create
-      notebook = Notebook.find(params[:note][:notebook_id])
+      notebook = Notebook.readable_by(current_user).find_by(id: params.require(:note)[:notebook_id].to_i)
+      return render json: {error: I18n.t(:error_not_found)}, status: :not_found unless notebook
       return unless require_member!(notebook.hub)
 
       @note = Note.new(create_params)
@@ -23,7 +25,8 @@ module Api
     end
 
     def update
-      @note = Note.find(params[:id])
+      @note = Note.readable_by(current_user).find_by(id: params[:id].to_i)
+      return render json: {error: I18n.t(:error_not_found)}, status: :not_found unless @note
       return unless require_member!(@note.notebook.hub)
 
       if @note.update(update_params)
@@ -34,7 +37,8 @@ module Api
     end
 
     def destroy
-      @note = Note.find(params[:id])
+      @note = Note.readable_by(current_user).find_by(id: params[:id].to_i)
+      return render json: {error: I18n.t(:error_not_found)}, status: :not_found unless @note
       return unless require_member!(@note.notebook.hub)
 
       @note.destroy!

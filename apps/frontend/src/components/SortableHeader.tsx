@@ -29,23 +29,23 @@ const messages = defineMessages({
   },
 });
 
-type SortableHeaderProps = React.PropsWithChildren<{
+export type SortDirection = 'asc' | 'desc';
+
+type SortableHeaderCellProps = React.PropsWithChildren<{
   className?: string;
-  sortKey: SortKey;
-  type: Sortable;
+  colSpan?: number;
+  rowSpan?: number;
+  sortedDirection?: SortDirection;
+  defaultDirection: SortDirection;
+  onSort: (direction: SortDirection) => void;
 }>;
 
 // Column header with a sort button: always visible on the column the list is sorted by, where it flips
-// the direction, and on hover or focus elsewhere, where it sorts by the column. Must use the same defaults
-// as the SortModal of the list, so the unsorted state reads as the default sort.
-const SortableHeader = ({ children, className, sortKey, type }: SortableHeaderProps) => {
+// the direction, and on hover or focus elsewhere, where it sorts by the column
+export const SortableHeaderCell = ({ children, className, colSpan, rowSpan, sortedDirection, defaultDirection, onSort }: SortableHeaderCellProps) => {
   const intl = useIntl();
-  const { currentQuery, updateFilter } = useFilterAndSort({ sort_by: typeDefault[type], sort_direction: 'desc' });
-  const isSorted = currentQuery.sort_by === sortKey;
-  // An unsorted column's button shows the direction it will apply, which is that column's own default
-  const currentDirection = isSorted
-    ? (currentQuery.sort_direction === 'asc' ? 'asc' : 'desc')
-    : defaultSortDirection(sortKey);
+  const isSorted = sortedDirection !== undefined;
+  const currentDirection = sortedDirection ?? defaultDirection;
   const nextDirection = currentDirection === 'asc' ? 'desc' : 'asc';
 
   const label = isSorted
@@ -56,6 +56,8 @@ const SortableHeader = ({ children, className, sortKey, type }: SortableHeaderPr
     <th
       scope="col"
       className={clsx(styles.sortable, !isSorted && styles.unsorted, className)}
+      colSpan={colSpan}
+      rowSpan={rowSpan}
       aria-sort={isSorted ? (currentDirection === 'asc' ? 'ascending' : 'descending') : undefined}
     >
       {children}
@@ -66,9 +68,35 @@ const SortableHeader = ({ children, className, sortKey, type }: SortableHeaderPr
         size="small"
         themeMode
         variant="text"
-        onClick={() => updateFilter({ sort_by: sortKey, sort_direction: isSorted ? nextDirection : currentDirection })}
+        onClick={() => onSort(isSorted ? nextDirection : currentDirection)}
       />
     </th>
+  );
+};
+
+type SortableHeaderProps = React.PropsWithChildren<{
+  className?: string;
+  sortKey: SortKey;
+  type: Sortable;
+}>;
+
+// Keeps the sort in the list's query string. Must use the same defaults as the SortModal of the list, so the
+// unsorted state reads as the default sort.
+const SortableHeader = ({ children, className, sortKey, type }: SortableHeaderProps) => {
+  const { currentQuery, updateFilter } = useFilterAndSort({ sort_by: typeDefault[type], sort_direction: 'desc' });
+  const sortedDirection = currentQuery.sort_by === sortKey
+    ? (currentQuery.sort_direction === 'asc' ? 'asc' : 'desc')
+    : undefined;
+
+  return (
+    <SortableHeaderCell
+      className={className}
+      sortedDirection={sortedDirection}
+      defaultDirection={defaultSortDirection(sortKey)}
+      onSort={direction => updateFilter({ sort_by: sortKey, sort_direction: direction })}
+    >
+      {children}
+    </SortableHeaderCell>
   );
 };
 

@@ -1,6 +1,7 @@
 """Shared fixtures for integration and benchmark tests."""
 
 import logging
+import os
 import re
 from collections.abc import Generator
 from datetime import datetime, timezone
@@ -38,6 +39,7 @@ from tests.integration_fixtures import (  # noqa: F401
     prepare_test_data,
     teardown_test_data,
 )
+from tests.integration_outcomes import outcome_label, outcome_line
 
 
 @pytest.fixture(autouse=True)
@@ -128,6 +130,7 @@ def bypass_directive_gate(request: pytest.FixtureRequest) -> Generator[None, Non
 
 
 _LOG_DIR = Path(__file__).resolve().parent.parent / "test-logs"
+_RUNNER_LOG: dict[str, bool] = {"active": False}
 
 
 def pytest_configure(config: Config) -> None:
@@ -146,10 +149,29 @@ def pytest_configure(config: Config) -> None:
     if not re.search(r"\bintegration\b", markexpr, re.IGNORECASE):
         return
     _LOG_DIR.mkdir(exist_ok=True)
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    log_path = _LOG_DIR / f"test_runner_{ts}.log"
+    # bin/run-integration-tests.sh sets TEST_RUN_ID so the server log, this log and the JUnit file share one id
+    run_id = os.environ.get("TEST_RUN_ID") or datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    log_path = _LOG_DIR / f"test_runner_{run_id}.log"
     logger.add(
         log_path,
         format="{time:YYYY-MM-DD HH:mm:ss} | {level:<8} | {name}:{line} - {message}",
         level=logging.DEBUG,
     )
+    _RUNNER_LOG["active"] = True
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    if not _RUNNER_LOG["active"]:
+        return
+    label = outcome_label(report)
+    if label is None:
+        return
+    log = logger.error if report.failed else logger.info
+    log(outcome_line(report, label))
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    if _RUNNER_LOG["active"]:
+        logger.info(
+            f"TEST SESSION collected={session.testscollected} failed={session.testsfailed} exitstatus={int(exitstatus)}"
+        )

@@ -52,12 +52,14 @@ type FieldProps = {
   label: React.ReactNode;
   // What can be done to the value, on the line of the value so it is clear what it changes
   action?: React.ReactNode;
+  // Beside the label instead, for when there is no value for the action to sit beside, as in a section
+  headingAction?: React.ReactNode;
   children: React.ReactNode;
 };
 
-const Field = ({ label, action, children }: FieldProps) => (
+const Field = ({ label, action, headingAction, children }: FieldProps) => (
   <div className={styles.field}>
-    <Heading title={label} />
+    <Heading title={label} action={headingAction} />
     {action ? (
       <div className={styles.valueRow}>
         <div className={styles.value}>{children}</div>

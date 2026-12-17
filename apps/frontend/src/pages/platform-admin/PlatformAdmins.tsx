@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { FormattedDate, FormattedMessage } from 'react-intl';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -12,19 +12,37 @@ import usePageTitle from '@hooks/usePageTitle';
 import Button from '@ui-components/input/Button';
 import { TableSkeleton } from '@ui-components/layout/LoadingIndicator';
 
+import { SortableHeaderCell } from '@components/SortableHeader';
+
 import styles from './Dashboard.module.css';
 import PageHeader from './PageHeader';
 import adminStyles from './PlatformAdmin.module.css';
 import UpgradeAdminModal from './UpgradeAdminModal';
+import useAdminSort, { type SortColumns, sortRows } from './useAdminSort';
+
+const SORT_COLUMNS: SortColumns<'email' | 'access' | 'created_at'> = {
+  email: 'asc',
+  access: 'desc',
+  created_at: 'desc',
+};
+
+const sortValue = (user: SuperAdmin, sortBy: keyof typeof SORT_COLUMNS) =>
+  sortBy === 'access' ? Number(user.admin_write_access) : user[sortBy];
 
 const PlatformAdmins = () => {
   const [upgradingUser, setUpgradingUser] = useState<SuperAdmin | null>(null);
+  const { sortBy, sortDirection, headerProps } = useAdminSort(SORT_COLUMNS, 'email');
 
   const { data: users, isPending, isError } = useQuery({
     queryKey: ['/admin/users/super-admins'],
     queryFn: fetchSuperAdmins,
     staleTime: 5 * 60 * 1000,
   });
+
+  const sortedUsers = useMemo(
+    () => sortRows(users ?? [], user => sortValue(user, sortBy), sortDirection),
+    [users, sortBy, sortDirection],
+  );
 
   usePageTitle(
     <FormattedMessage
@@ -67,25 +85,27 @@ const PlatformAdmins = () => {
             <table>
               <thead>
                 <tr>
-                  <FormattedMessage
-                    id="global.email"
-                    defaultMessage="Email"
-                    description="Reusable email label"
-                    tagName="th"
-                  />
-                  <FormattedMessage
-                    id="admin.superAdminsAccess"
-                    defaultMessage="Access"
-                    description="Column header for the access level of a platform admin"
-                    tagName="th"
-                  />
-                  <th className={adminStyles.dateColumn}>
+                  <SortableHeaderCell {...headerProps('email')}>
+                    <FormattedMessage
+                      id="global.email"
+                      defaultMessage="Email"
+                      description="Reusable email label"
+                    />
+                  </SortableHeaderCell>
+                  <SortableHeaderCell {...headerProps('access')}>
+                    <FormattedMessage
+                      id="admin.superAdminsAccess"
+                      defaultMessage="Access"
+                      description="Column header for the access level of a platform admin"
+                    />
+                  </SortableHeaderCell>
+                  <SortableHeaderCell className={adminStyles.dateColumn} {...headerProps('created_at')}>
                     <FormattedMessage
                       id="admin.hubsTableCreatedAt"
                       defaultMessage="Created"
                       description="Column header for creation date in the hubs table"
                     />
-                  </th>
+                  </SortableHeaderCell>
                   <FormattedMessage
                     id="global.actions"
                     defaultMessage="Actions"
@@ -95,7 +115,7 @@ const PlatformAdmins = () => {
                 </tr>
               </thead>
               <tbody>
-                {users.map((user) => (
+                {sortedUsers.map((user) => (
                   <tr key={user.id}>
                     <td><Link to={`/platform-admin/users/${user.id}`}>{user.email}</Link></td>
                     <td>

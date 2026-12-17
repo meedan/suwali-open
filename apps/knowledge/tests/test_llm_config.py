@@ -15,19 +15,28 @@ from openai import APIConnectionError, APITimeoutError, BadRequestError
 
 from app.core.context import current_hub_id, hub_id_context
 from app.core.llm_config import (
-    DEFAULT_OPENAI_REASONING_EFFORT,
+    KNOWN_MODELS,
+    REASONING_TOKEN_RESERVE,
     LLMConfig,
     LLMProfile,
+    Reasoning,
     _llm_logging_handler,
     _openai_http_async_client,
     _PerLoopTransport,
     create_chat_model,
     current_llm_config,
-    is_openai_reasoning_model,
+    ignored_temperatures,
+    is_known_model,
     load_llm_config,
+    log_llm_profile_report,
+    model_reasoning,
+    openai_request_params,
     openai_sampling_params,
+    reasoning_enabled,
+    reasoning_token_reserve,
     resolve_provider,
-    resolved_openai_reasoning_effort,
+    resolved_reasoning_effort,
+    unknown_models,
 )
 from app.services import language
 from app.services.config_service import HubSettings
@@ -49,41 +58,81 @@ class TestResolveProvider:
         assert resolve_provider(LLMProfile(), make_llm_config(llm_provider="bedrock")) == "BEDROCK"
 
 
-class TestIsOpenAIReasoningModel:
-    @pytest.mark.parametrize("model", ["gpt-5", "gpt-5-mini", "GPT-5-nano", "gpt-6-luna", "o1", "o3-mini", "o4-mini"])
+class TestKnownModels:
+    @pytest.mark.parametrize("model", ["gpt-6-luna", "GPT-6-Luna", " gpt-5-mini "])
     def test_reasoning_models(self, model: str) -> None:
-        assert is_openai_reasoning_model(model)
+        assert model_reasoning(model) is not None
 
-    @pytest.mark.parametrize("model", ["gpt-4o-mini", "gpt-4.1-mini", "gpt-5-chat-latest", "omni-moderation-latest"])
-    def test_classic_models(self, model: str) -> None:
-        assert not is_openai_reasoning_model(model)
+    @pytest.mark.parametrize("model", ["gpt-4o-mini", "amazon.nova-micro-v1:0"])
+    def test_models_without_reasoning(self, model: str) -> None:
+        assert is_known_model(model)
+        assert model_reasoning(model) is None
+
+    @pytest.mark.parametrize(
+        "model", ["eu.amazon.nova-micro-v1:0", "us.amazon.nova-lite-v1:0", "global.amazon.nova-micro-v1:0"]
+    )
+    def test_bedrock_region_prefix_is_stripped(self, model: str) -> None:
+        assert is_known_model(model)
+
+    def test_unknown_model_runs_without_reasoning(self) -> None:
+        assert not is_known_model("gpt-7")
+        assert model_reasoning("gpt-7") is None
+        config = make_llm_config(openai_model="gpt-7")
+        assert openai_sampling_params(LLMProfile(temperature=0.3, reasoning_effort="low"), config) == {
+            "temperature": 0.3
+        }
+
+    def test_only_the_region_prefix_is_stripped(self) -> None:
+        assert not is_known_model("eu.gpt-6-luna.extra")
+        assert not is_known_model("openai.gpt-6-luna")
 
 
-class TestResolvedOpenAIReasoningEffort:
+class TestResolvedReasoningEffort:
     def test_profile_overrides_global(self) -> None:
         profile = LLMProfile(reasoning_effort="high")
         config = make_llm_config(openai_model="gpt-5-mini", openai_reasoning_effort="low")
-        assert resolved_openai_reasoning_effort(profile, config) == "high"
+        assert resolved_reasoning_effort(profile, config) == "high"
 
     def test_falls_back_to_global(self) -> None:
         profile = LLMProfile()
         config = make_llm_config(openai_model="gpt-5-mini", openai_reasoning_effort="minimal")
-        assert resolved_openai_reasoning_effort(profile, config) == "minimal"
+        assert resolved_reasoning_effort(profile, config) == "minimal"
 
-    def test_defaults_for_reasoning_model_when_unset(self) -> None:
-        config = make_llm_config(openai_model="gpt-5-mini")
-        assert resolved_openai_reasoning_effort(LLMProfile(), config) == DEFAULT_OPENAI_REASONING_EFFORT
+    def test_falls_back_to_the_model_default(self) -> None:
+        config = make_llm_config(openai_model="gpt-6-luna")
+        luna = KNOWN_MODELS["gpt-6-luna"]
+        assert luna is not None
+        assert resolved_reasoning_effort(LLMProfile(), config) == luna.default_effort
 
     def test_profile_model_decides(self) -> None:
         config = make_llm_config(openai_model="gpt-4o-mini")
-        assert resolved_openai_reasoning_effort(LLMProfile(model="gpt-5-nano"), config) == "low"
+        assert resolved_reasoning_effort(LLMProfile(model="gpt-6-luna"), config) == "low"
 
-    def test_none_for_classic_model_even_when_set(self) -> None:
+    def test_none_for_model_without_reasoning_even_when_set(self) -> None:
         # a hub-wide effort must not reach gpt-4.x tasks, which reject it
         config = make_llm_config(openai_model="gpt-5-mini", openai_reasoning_effort="low")
-        assert (
-            resolved_openai_reasoning_effort(LLMProfile(model="gpt-4.1-mini", reasoning_effort="low"), config) is None
-        )
+        assert resolved_reasoning_effort(LLMProfile(model="gpt-4o-mini", reasoning_effort="low"), config) is None
+
+    def test_non_openai_provider_runs_at_the_model_default(self) -> None:
+        # effort is sent to openai only
+        reasoning = Reasoning(default_effort="medium", takes_temperature=False)
+        config = make_llm_config(openai_reasoning_effort="low")
+        profile = LLMProfile(provider="BEDROCK", model="eu.vendor.thinker-v1:0", reasoning_effort="none")
+        with patch.dict(KNOWN_MODELS, {"vendor.thinker-v1:0": reasoning}):
+            assert resolved_reasoning_effort(profile, config) == "medium"
+            assert reasoning_enabled(profile, config)
+
+
+class TestReasoningEnabled:
+    def test_off_effort_turns_reasoning_off(self) -> None:
+        config = make_llm_config(openai_model="gpt-6-luna")
+        assert not reasoning_enabled(LLMProfile(reasoning_effort="none"), config)
+        assert reasoning_enabled(LLMProfile(reasoning_effort="low"), config)
+
+    def test_always_on_model_has_no_off_effort(self) -> None:
+        # gpt-5-mini's lowest effort, minimal, still reasons
+        config = make_llm_config(openai_model="gpt-5-mini")
+        assert reasoning_enabled(LLMProfile(reasoning_effort="minimal"), config)
 
 
 class TestOpenAISamplingParams:
@@ -104,6 +153,113 @@ class TestOpenAISamplingParams:
     def test_temperature_defaults_to_zero(self) -> None:
         config = make_llm_config(openai_model="gpt-4o-mini")
         assert openai_sampling_params(LLMProfile(), config) == {"temperature": 0.0}
+
+
+class TestOpenAIRequestParams:
+    @pytest.mark.parametrize(
+        ("model", "reasoning_effort", "expected"),
+        [
+            ("gpt-4o-mini", None, {"temperature": 0.2, "max_tokens": 500}),
+            ("gpt-4o-mini", "low", {"temperature": 0.2, "max_tokens": 500}),
+            ("gpt-6-luna", None, {"reasoning_effort": "low", "max_tokens": 500 + REASONING_TOKEN_RESERVE}),
+            ("gpt-6-luna", "low", {"reasoning_effort": "low", "max_tokens": 500 + REASONING_TOKEN_RESERVE}),
+            ("gpt-6-luna", "none", {"reasoning_effort": "none", "temperature": 0.2, "max_tokens": 500}),
+        ],
+    )
+    def test_reserve_only_when_reasoning(
+        self, model: str, reasoning_effort: str | None, expected: dict[str, str | float | int]
+    ) -> None:
+        config = make_llm_config(openai_model=model)
+        profile = LLMProfile(temperature=0.2, max_tokens=500, reasoning_effort=reasoning_effort)
+        assert openai_request_params(profile, config) == expected
+
+    def test_budget_falls_back_to_global_max_tokens(self) -> None:
+        config = make_llm_config(openai_model="gpt-6-luna", max_tokens=3000)
+        assert openai_request_params(LLMProfile(), config)["max_tokens"] == 3000 + REASONING_TOKEN_RESERVE
+
+    def test_profile_reserve_overrides_default(self) -> None:
+        config = make_llm_config(openai_model="gpt-6-luna")
+        profile = LLMProfile(max_tokens=200, reasoning_token_reserve=2000)
+        assert reasoning_token_reserve(profile) == 2000
+        assert reasoning_token_reserve(LLMProfile()) == REASONING_TOKEN_RESERVE
+        assert openai_request_params(profile, config)["max_tokens"] == 2200
+
+    def test_rephraser_profile_runs_without_reasoning(self) -> None:
+        config = make_llm_config(openai_model="gpt-6-luna")
+        params = openai_request_params(config.llm_rephraser, config)
+        assert params["reasoning_effort"] == "none"
+        assert params["temperature"] == 0.5
+
+
+class TestIgnoredTemperatures:
+    def test_ignored_temperatures_lists_reasoning_profiles_only(self) -> None:
+        config = make_llm_config(
+            openai_model="gpt-6-luna",
+            llm_hyde=LLMProfile(temperature=0.7),
+            llm_classifier=LLMProfile(temperature=0.0, reasoning_effort="none"),
+            llm_rewriter=LLMProfile(model="gpt-4o-mini", temperature=0.0),
+            llm_summarizer=LLMProfile(provider="BEDROCK", temperature=0.0),
+            llm_retriever=LLMProfile(),
+        )
+
+        ignored = {name: (temperature, explicit) for name, temperature, explicit in ignored_temperatures(config)}
+
+        assert ignored["llm_hyde"] == (0.7, True)
+        assert ignored["llm_answer_judge"] == (0.0, False)
+        for name in ("llm_classifier", "llm_rewriter", "llm_summarizer", "llm_retriever", "llm_rephraser"):
+            assert name not in ignored
+
+    def test_report_warns_for_explicit_and_summarizes_defaults(self) -> None:
+        config = make_llm_config(openai_model="gpt-6-luna", llm_hyde=LLMProfile(temperature=0.7))
+        with patch("app.core.llm_config.logger") as mock_logger:
+            log_llm_profile_report(config)
+
+        mock_logger.warning.assert_called_once()
+        assert mock_logger.warning.call_args.args[1] == "llm_hyde=0.7"
+        mock_logger.info.assert_called_once()
+        assert "llm_answer_judge=0.0" in mock_logger.info.call_args.args[1]
+        assert "llm_hyde" not in mock_logger.info.call_args.args[1]
+
+    def test_classic_default_model_reports_only_profiles_pinned_to_a_reasoning_model(self) -> None:
+        config = make_llm_config(openai_model="gpt-4o-mini")
+
+        names = {name for name, _temperature, _explicit in ignored_temperatures(config)}
+
+        assert names == {"llm_decomposer", "llm_rewriter"}
+
+
+class TestUnknownModels:
+    def test_lists_unknown_models_with_their_users(self) -> None:
+        config = make_llm_config(
+            openai_model="gpt-6-luna",
+            bedrock_model="eu.amazon.nova-micro-v1:0",
+            llm_hyde=LLMProfile(model="gpt-7"),
+            llm_classifier=LLMProfile(model="gpt-7"),
+            llm_summarizer=LLMProfile(provider="BEDROCK", model="eu.vendor.unknown-v1:0"),
+        )
+
+        assert unknown_models(config) == {
+            "gpt-7": ["llm_classifier", "llm_hyde"],
+            "eu.vendor.unknown-v1:0": ["llm_summarizer"],
+        }
+
+    def test_includes_the_bedrock_fallback_model_only_when_the_fallback_is_on(self) -> None:
+        on = make_llm_config(bedrock_model="eu.vendor.unknown-v1:0", llm_bedrock_fallback=True)
+        off = make_llm_config(bedrock_model="eu.vendor.unknown-v1:0", llm_bedrock_fallback=False)
+
+        assert unknown_models(on) == {"eu.vendor.unknown-v1:0": ["bedrock fallback"]}
+        assert unknown_models(off) == {}
+
+    def test_code_defaults_use_known_models_only(self) -> None:
+        assert unknown_models(make_llm_config()) == {}
+
+    def test_report_warns_once_per_unknown_model(self) -> None:
+        config = make_llm_config(openai_model="gpt-4o-mini", llm_hyde=LLMProfile(model="gpt-7"))
+        with patch("app.core.llm_config.logger") as mock_logger:
+            log_llm_profile_report(config)
+
+        mock_logger.warning.assert_called_once()
+        assert mock_logger.warning.call_args.args[1:] == ("gpt-7", "llm_hyde")
 
 
 class TestPerLoopTransport:
@@ -187,6 +343,19 @@ class TestCreateChatModel:
         assert model.reasoning_effort == "low"
 
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
+    def test_openai_request_sends_max_completion_tokens(self, mock_resolve: MagicMock) -> None:
+        profile = LLMProfile(max_tokens=800, reasoning_effort="low")
+        config = make_llm_config(openai_model="gpt-6-luna", llm_bedrock_fallback=False)
+
+        model = create_chat_model(profile, config)
+
+        assert isinstance(model, ChatOpenAI)
+        # langchain-openai renames max_tokens in the payload; reasoning models reject the old name
+        payload = model._get_request_payload("hi")
+        assert payload["max_completion_tokens"] == 800 + REASONING_TOKEN_RESERVE
+        assert "max_tokens" not in payload
+
+    @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_openai_passes_reasoning_effort_from_global_default(self, mock_resolve: MagicMock) -> None:
         profile = LLMProfile()
         config = make_llm_config(
@@ -240,6 +409,38 @@ class TestCreateChatModel:
             model_kwargs={"temperature": 0.3, "max_tokens": 2000},
             callbacks=[_llm_logging_handler],
         )
+
+    @patch("app.core.llm_config.ChatBedrock")
+    @patch("app.core.llm_config.get_bedrock_client")
+    @patch("app.core.llm_config.resolve_provider", return_value="BEDROCK")
+    def test_bedrock_reasoning_model_gets_reserve_and_no_temperature(
+        self, mock_resolve: MagicMock, mock_client: MagicMock, mock_chat_bedrock: MagicMock
+    ) -> None:
+        profile = LLMProfile(temperature=0.3, reasoning_token_reserve=500)
+        config = make_llm_config(bedrock_model="eu.vendor.thinker-v1:0", max_tokens=2000)
+
+        with patch.dict(
+            KNOWN_MODELS, {"vendor.thinker-v1:0": Reasoning(default_effort="medium", takes_temperature=False)}
+        ):
+            create_chat_model(profile, config)
+
+        assert mock_chat_bedrock.call_args.kwargs["model_kwargs"] == {"max_tokens": 2500}
+
+    @patch("app.core.llm_config.ChatBedrock")
+    @patch("app.core.llm_config.get_bedrock_client")
+    @patch("app.core.llm_config.resolve_provider", return_value="BEDROCK")
+    def test_bedrock_reasoning_model_that_takes_temperature_keeps_it(
+        self, mock_resolve: MagicMock, mock_client: MagicMock, mock_chat_bedrock: MagicMock
+    ) -> None:
+        profile = LLMProfile(temperature=0.6, reasoning_token_reserve=500)
+        config = make_llm_config(bedrock_model="eu.vendor.thinker-v1:0", max_tokens=2000)
+
+        with patch.dict(
+            KNOWN_MODELS, {"vendor.thinker-v1:0": Reasoning(default_effort="medium", takes_temperature=True)}
+        ):
+            create_chat_model(profile, config)
+
+        assert mock_chat_bedrock.call_args.kwargs["model_kwargs"] == {"max_tokens": 2500, "temperature": 0.6}
 
     @patch("app.core.llm_config.resolve_provider", return_value="OPENAI")
     def test_profile_model_overrides_default(self, mock_resolve: MagicMock) -> None:
@@ -406,6 +607,8 @@ class TestBedrockFallback:
 
         assert isinstance(model, RunnableWithFallbacks)
         assert isinstance(model.runnable, ChatOpenAI)
+        # the reasoning reserve is for openai only
+        assert model.runnable.max_tokens == 3000 + REASONING_TOKEN_RESERVE
         assert model.exceptions_to_handle == (APITimeoutError, APIConnectionError)
         binding = model.fallbacks[0]
         assert isinstance(binding, RunnableBinding)

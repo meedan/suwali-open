@@ -56,7 +56,7 @@ const LayoutRail = ({ leftDrawerOpen, onLeftDrawerToggle }: LayoutRailProps) => 
   return (
     <header className={styles.rail}>
       <div className={styles.group}>
-        <Hub avatar />
+        <Hub avatar switchable />
         <Tooltip
           content={
             <FormattedMessage

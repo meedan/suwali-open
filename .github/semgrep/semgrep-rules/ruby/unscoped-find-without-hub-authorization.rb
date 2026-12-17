@@ -42,6 +42,11 @@ module Api
       @note = Note.accessible_by(current_user).find(params[:id])
     end
 
+    def scoped_by_readable_by
+      # ok: unscoped-find-without-hub-authorization
+      @notebook = Notebook.readable_by(current_user).find(params[:id])
+    end
+
     def scoped_by_association
       # ok: unscoped-find-without-hub-authorization
       @user = @hub.external_users.find(params[:id])

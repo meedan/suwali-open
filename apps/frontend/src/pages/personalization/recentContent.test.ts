@@ -35,13 +35,21 @@ describe('recentContentState', () => {
     expect(recentContentState(buildHub({ tuning: { recency_first: true } }), preferRecent(null)).weightingStatus).toBe('matches');
   });
 
-  it('waits for data while the setting only matches the fallback on document count', () => {
-    expect(recentContentState(buildHub({ tuning: {} }), buildTuningSuggestions()).status).toBe('waiting');
-    // A fallback that would change the setting is still recommended
+  it('recommends nothing from the fallback on document count, whatever is saved', () => {
     const overThreshold = buildTuningSuggestions({
-      recency_first: { value: true, reasons: [{ code: 'not_enough_citations', data: { citations_count: 3, dated_citations_count: 3, answers_count: 5, minimum: 20 } }] },
+      recency_first: {
+        value: true,
+        reasons: [
+          { code: 'not_enough_citations', data: { citations_count: 3, dated_citations_count: 3, answers_count: 5, minimum: 20 } },
+          { code: 'documents_over_threshold', data: { documents_count: 240, threshold: 100 } },
+        ],
+      },
     });
-    expect(recentContentState(buildHub({ tuning: {} }), overThreshold).status).toBe('recommended');
+
+    for (const tuning of [{}, { recency_first: true }, { recency_first: false }]) {
+      expect(recentContentState(buildHub({ tuning }), overThreshold)).toMatchObject({ recommended: undefined, status: 'waiting' });
+    }
+    expect(recentContentState(buildHub(), overThreshold).weightingReasons.map(({ code }) => code)).toEqual(['not_enough_citations']);
   });
 
   it('recommends a cut-off on its own, and counts a saved one, even none, as the admin’s choice', () => {

@@ -12,7 +12,7 @@ RSpec.describe SendTrialDripEmailsWorker, type: :worker do
   describe "#perform" do
     context "halfway milestone" do
       it "sends halfway email when past the midpoint" do
-        expect(HubMailer).to receive(:trial_halfway).with(admin).and_return(mailer)
+        expect(HubMailer).to receive(:trial_halfway).with(admin.email, admin.name, hub.name).and_return(mailer)
 
         travel_to(trial_start + 16.days) do
           described_class.new.perform
@@ -34,7 +34,7 @@ RSpec.describe SendTrialDripEmailsWorker, type: :worker do
 
     context "one week left milestone" do
       it "sends one_week_left email when 7 days remain" do
-        expect(HubMailer).to receive(:trial_one_week_left).with(admin).and_return(mailer)
+        expect(HubMailer).to receive(:trial_one_week_left).with(admin.email, admin.name, hub.name).and_return(mailer)
         allow(HubMailer).to receive(:trial_halfway).and_return(mailer)
 
         travel_to(trial_end - 7.days) do
@@ -58,7 +58,7 @@ RSpec.describe SendTrialDripEmailsWorker, type: :worker do
 
     context "three days left milestone" do
       it "sends three_days_left email when 3 days remain" do
-        expect(HubMailer).to receive(:trial_three_days_left).with(admin).and_return(mailer)
+        expect(HubMailer).to receive(:trial_three_days_left).with(admin.email, admin.name, hub.name).and_return(mailer)
         allow(HubMailer).to receive(:trial_halfway).and_return(mailer)
         allow(HubMailer).to receive(:trial_one_week_left).and_return(mailer)
 
@@ -72,7 +72,7 @@ RSpec.describe SendTrialDripEmailsWorker, type: :worker do
 
     context "ends tomorrow milestone" do
       it "sends ends_tomorrow email when 1 day remains" do
-        expect(HubMailer).to receive(:trial_ends_tomorrow).with(admin).and_return(mailer)
+        expect(HubMailer).to receive(:trial_ends_tomorrow).with(admin.email, admin.name, hub.name).and_return(mailer)
         allow(HubMailer).to receive(:trial_halfway).and_return(mailer)
         allow(HubMailer).to receive(:trial_one_week_left).and_return(mailer)
         allow(HubMailer).to receive(:trial_three_days_left).and_return(mailer)
@@ -127,12 +127,12 @@ RSpec.describe SendTrialDripEmailsWorker, type: :worker do
       let!(:premium_admin) { create(:hub_membership, hub: premium_hub, role: :admin).user }
 
       it "does not send emails to premium hub admins" do
-        allow(HubMailer).to receive(:trial_halfway).with(admin).and_return(mailer)
-        allow(HubMailer).to receive(:trial_one_week_left).with(admin).and_return(mailer)
-        allow(HubMailer).to receive(:trial_three_days_left).with(admin).and_return(mailer)
-        allow(HubMailer).to receive(:trial_ends_tomorrow).with(admin).and_return(mailer)
+        allow(HubMailer).to receive(:trial_halfway).with(admin.email, admin.name, hub.name).and_return(mailer)
+        allow(HubMailer).to receive(:trial_one_week_left).with(admin.email, admin.name, hub.name).and_return(mailer)
+        allow(HubMailer).to receive(:trial_three_days_left).with(admin.email, admin.name, hub.name).and_return(mailer)
+        allow(HubMailer).to receive(:trial_ends_tomorrow).with(admin.email, admin.name, hub.name).and_return(mailer)
 
-        expect(HubMailer).not_to receive(:trial_ends_tomorrow).with(premium_admin)
+        expect(HubMailer).not_to receive(:trial_ends_tomorrow).with(premium_admin.email, premium_admin.name, premium_hub.name)
 
         travel_to(trial_end - 1.day) do
           described_class.new.perform

@@ -16,6 +16,7 @@ import { type Recency, recentContentState } from './recentContent';
 import { TimelinePresets, TimelineSlider } from './RecentContentControls';
 import styles from './RecentContentForm.module.css';
 import { CutoffLabel, RecencyRecommendation } from './RecentContentText';
+import TuningPreview from './TuningPreview';
 import TuningSuggestionReasons, { type ReasonPart } from './TuningSuggestionReasons';
 import { PartStatus } from './TuningText';
 
@@ -87,17 +88,27 @@ const RecentContentForm = ({ hub, suggestions, onSuccess, onError }: RecentConte
     }
   };
 
+  // The API refuses a cut-off shorter than what counts as recent, even while recent content isn't preferred
+  const withWindowWithinCutoff = (tuning: HubTuning): HubTuning => {
+    const window = tuning.recency_window_days ?? hub.tuning?.recency_window_days;
+    if (selectedCutoff !== null && typeof window === 'number' && window > selectedCutoff) return { ...tuning, recency_window_days: selectedCutoff };
+    return tuning;
+  };
+
   const saveSelected = () => {
-    const tuning: HubTuning = {
+    save(withWindowWithinCutoff({
       ...(weightingChanged && { recency_first: selected === 'preferRecent' }),
       ...(windowChanged && { recency_window_days: selectedWindow }),
       ...(cutoffChanged && { max_content_age_days: selectedCutoff }),
-    };
-    // The API refuses a cut-off shorter than what counts as recent, even while recent content isn't preferred
-    const window = tuning.recency_window_days ?? hub.tuning?.recency_window_days;
-    if (selectedCutoff !== null && typeof window === 'number' && window > selectedCutoff) tuning.recency_window_days = selectedCutoff;
-    save(tuning);
+    }));
   };
+
+  // The whole form as it stands, so the preview answers with it whatever has been saved
+  const previewTuning = withWindowWithinCutoff({
+    recency_first: selected === 'preferRecent',
+    ...(selected === 'preferRecent' && { recency_window_days: selectedWindow }),
+    max_content_age_days: selectedCutoff,
+  });
 
   const keepCurrent = () => {
     discard();
@@ -135,6 +146,8 @@ const RecentContentForm = ({ hub, suggestions, onSuccess, onError }: RecentConte
       ),
       reasons: state.weightingReasons,
     }] : []),
+    // Nothing to recommend yet, only what it waits for
+    ...(state.weightingStatus === 'waiting' ? [{ key: 'waiting', reasons: state.weightingReasons }] : []),
     ...(recommendedCutoff !== undefined ? [{
       key: 'used',
       label: <CutoffLabel cutoff={recommendedCutoff} />,
@@ -155,76 +168,79 @@ const RecentContentForm = ({ hub, suggestions, onSuccess, onError }: RecentConte
   const recencyMarks = { current, recommended, window: windowDays, recommendedWindow };
 
   return (
-    <div className={personalizationStyles.personalizationFormWrapper}>
-      {timeline ? (
-        <>
-          <ContentAgeChart
-            control={(
-              <TimelineSlider
+    <>
+      <div className={personalizationStyles.personalizationFormWrapper}>
+        {timeline ? (
+          <>
+            <ContentAgeChart
+              control={(
+                <TimelineSlider
+                  content={timeline}
+                  cutoff={selectedCutoff}
+                  cutoffMarks={cutoffMarks}
+                  recency={selected}
+                  recencyMarks={recencyMarks}
+                  window={selectedWindow}
+                  windows={windowsFor(timeline)}
+                  onCutoffChange={setSelectedCutoff}
+                  onRecencyChange={(recency, window) => {
+                    setSelected(recency);
+                    setSelectedWindow(window);
+                  }}
+                />
+              )}
+              cutoff={selectedCutoff}
+              timeline={timeline}
+              window={selected === 'preferRecent' ? selectedWindow : undefined}
+            />
+            <div className={styles.presets}>
+              <TimelinePresets
                 content={timeline}
                 cutoff={selectedCutoff}
                 cutoffMarks={cutoffMarks}
                 recency={selected}
                 recencyMarks={recencyMarks}
                 window={selectedWindow}
-                windows={windowsFor(timeline)}
-                onCutoffChange={setSelectedCutoff}
-                onRecencyChange={(recency, window) => {
-                  setSelected(recency);
-                  setSelectedWindow(window);
-                }}
+                onUseCurrent={discard}
+                onUseRecommended={selectRecommended}
               />
-            )}
-            cutoff={selectedCutoff}
-            timeline={timeline}
-            window={selected === 'preferRecent' ? selectedWindow : undefined}
+            </div>
+          </>
+        ) : (
+          <HintBox
+            body={
+              <FormattedMessage
+                id="recentContent.noDatedDocuments"
+                defaultMessage="None of your documents has a publication date yet, so these settings don’t change your chatbot’s answers. Documents without a publication date are always used."
+                description="Note shown instead of the recent content settings when no document in the hub has a publication date"
+              />
+            }
+            type="info"
+            size="large"
           />
-          <div className={styles.presets}>
-            <TimelinePresets
-              content={timeline}
-              cutoff={selectedCutoff}
-              cutoffMarks={cutoffMarks}
-              recency={selected}
-              recencyMarks={recencyMarks}
-              window={selectedWindow}
-              onUseCurrent={discard}
-              onUseRecommended={selectRecommended}
-            />
-          </div>
-        </>
-      ) : (
-        <HintBox
-          body={
-            <FormattedMessage
-              id="recentContent.noDatedDocuments"
-              defaultMessage="None of your documents has a publication date yet, so these settings don’t change your chatbot’s answers. Documents without a publication date are always used."
-              description="Note shown instead of the recent content settings when no document in the hub has a publication date"
-            />
-          }
-          type="info"
-          size="large"
-        />
-      )}
+        )}
 
-      {parts.length > 0 && (
-        <TuningSuggestionReasons
-          basis={suggestions}
-          status={state.status}
-          parts={parts}
-          onUseRecommended={hasRecommendation && !atRecommended ? selectRecommended : undefined}
-        />
-      )}
+        {parts.length > 0 && (
+          <TuningSuggestionReasons
+            basis={suggestions}
+            status={state.status}
+            parts={parts}
+            onUseRecommended={hasRecommendation && !atRecommended ? selectRecommended : undefined}
+          />
+        )}
 
-      <PersonalizationFormFooter
-        canSave={changed}
-        isSubmitting={isSubmitting}
-        saveLabel={intl.formatMessage(personalizationFormMessages.recentContentSave)}
-        secondaryAction={weightingOpen || cutoffOpen ? { label: intl.formatMessage(messages.keepCurrent) } : 'discard'}
-        showSecondary={weightingOpen || cutoffOpen || changed}
-        onSave={saveSelected}
-        onSecondary={weightingOpen || cutoffOpen ? keepCurrent : discard}
-      />
-    </div>
+        <PersonalizationFormFooter
+          canSave={changed}
+          isSubmitting={isSubmitting}
+          saveLabel={intl.formatMessage(personalizationFormMessages.recentContentSave)}
+          secondaryAction={weightingOpen || cutoffOpen ? { label: intl.formatMessage(messages.keepCurrent) } : 'discard'}
+          showSecondary={weightingOpen || cutoffOpen || changed}
+          onSave={saveSelected}
+          onSecondary={weightingOpen || cutoffOpen ? keepCurrent : discard}
+        />
+      </div>
+      <TuningPreview hubId={hub.id} tuning={previewTuning} />
+    </>
   );
 };
 

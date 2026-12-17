@@ -1298,6 +1298,29 @@ RSpec.describe "Admin API", type: :request do
         expect(json).to have_key("last_external_conversation_at")
       end
 
+      it "changes only the feature flags sent" do
+        hub = create(:hub, allowed_features: {"SIGNAL" => true, "LEGACY_FLAG" => true})
+
+        patch "/api/admin/hubs/#{hub.id}",
+          params: {hub: {allowed_features: {RECENT_CONTENT_TUNING: true, SIGNAL: false}}},
+          headers: headers
+
+        expect(response).to have_http_status(:ok)
+        expect(hub.reload.allowed_features).to eq("SIGNAL" => false, "LEGACY_FLAG" => true, "RECENT_CONTENT_TUNING" => true)
+      end
+
+      it "returns 422 for an unknown feature flag and changes nothing" do
+        hub = create(:hub, allowed_features: {"SIGNAL" => true})
+
+        patch "/api/admin/hubs/#{hub.id}",
+          params: {hub: {allowed_features: {SIGNAL: false, SIGNALL: true}}},
+          headers: headers
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(JSON.parse(response.body)["errors"]).to include(I18n.t(:error_hub_unknown_feature_flag, key: "SIGNALL"))
+        expect(hub.reload.allowed_features).to eq("SIGNAL" => true)
+      end
+
       it "silently drops unpermitted keys in custom_limits" do
         hub = create(:hub, plan: :enterprise)
 
@@ -1885,6 +1908,30 @@ RSpec.describe "Admin API", type: :request do
         expect(JSON.parse(response.body)["data"].map { |u| u["id"] }).to eq([percent.id])
       end
 
+      it "sorts by a chosen column, with people who have no value last" do
+        # Searched for, since signing in marks the super admin active
+        never = create(:user, name: "", email: "never@sorted.test", last_active_at: nil)
+        recent = create(:user, name: "carla", email: "carla@sorted.test", last_active_at: 1.hour.ago)
+        older = create(:user, name: "Abel", email: "abel@sorted.test", last_active_at: 2.days.ago)
+        oldest = create(:user, name: "Bea", email: "bea@sorted.test", last_active_at: 3.days.ago)
+        headers = auth_headers_for(super_admin)
+
+        get "/api/admin/users", params: {q: "sorted.test", page: 1, sort_by: "last_active_at", sort_direction: "desc"}, headers: headers
+        expect(JSON.parse(response.body)["data"].map { |u| u["id"] }).to eq([recent.id, older.id, oldest.id, never.id])
+
+        get "/api/admin/users", params: {q: "sorted.test", page: 1, sort_by: "name", sort_direction: "asc"}, headers: headers
+        expect(JSON.parse(response.body)["data"].map { |u| u["id"] }).to eq([older.id, oldest.id, recent.id, never.id])
+      end
+
+      it "sorts by when people joined for a column it doesn't sort by" do
+        older = create(:user, created_at: 2.days.ago)
+        headers = auth_headers_for(super_admin)
+
+        get "/api/admin/users", params: {page: 1, sort_by: "encrypted_password", sort_direction: "asc"}, headers: headers
+
+        expect(JSON.parse(response.body)["data"].map { |u| u["id"] }).to eq([older.id, super_admin.id])
+      end
+
       it "paginates" do
         create_list(:user, 2)
 
@@ -2273,14 +2320,27 @@ describe "Admin API" do
                 converted_to_paid_at: {type: :string, nullable: true, format: "date-time"}
               },
               required: %w[source_added_at second_editor_joined_at messaging_connected_at converted_to_paid_at]
+            },
+            feature_flags: {
+              type: :array,
+              description: "Every flag in Hub::FEATURE_FLAGS, and whether this hub has it on",
+              items: {
+                type: :object,
+                properties: {
+                  name: {type: :string},
+                  description: {type: :string},
+                  enabled: {type: :boolean}
+                },
+                required: %w[name description enabled]
+              }
             }
           },
           required: %w[id name plan trial_active trial_expired created_at users_count
             active_external_users_count sources_count documents_count
-            last_internal_conversation_at last_external_conversation_at milestones]
+            last_internal_conversation_at last_external_conversation_at milestones feature_flags]
 
         let!(:super_admin) { create(:user, email: "admin@meedan.com") }
-        let(:id) { create(:hub).id }
+        let(:id) { create(:hub, allowed_features: {"SIGNAL" => true}).id }
         let(:Authorization) do
           token, _ = Warden::JWTAuth::UserEncoder.new.call(super_admin, :user, nil)
           "Bearer #{token}"
@@ -2291,6 +2351,7 @@ describe "Admin API" do
           expect(json).to have_key("last_internal_conversation_at")
           expect(json).to have_key("last_external_conversation_at")
           expect(json["milestones"]).to include("source_added_at" => nil, "converted_to_paid_at" => nil)
+          expect(json["feature_flags"]).to include({"name" => "SIGNAL", "description" => I18n.t(:feature_flag_signal), "enabled" => true})
         end
       end
 
@@ -3292,8 +3353,9 @@ describe "Admin API" do
       consumes "application/json"
       produces "application/json"
       security [bearerAuth: []]
-      description "Super admin only. Updates sensitive hub fields: plan, trial dates, and custom limits. " \
-                  "Trial dates must be in YYYY-MM-DD format. Custom limit values must be non-negative integers."
+      description "Super admin only. Updates sensitive hub fields: plan, trial dates, custom limits and feature flags. " \
+                  "Trial dates must be in YYYY-MM-DD format. Custom limit values must be non-negative integers. " \
+                  "allowed_features takes only the flags to change, each one listed in Hub::FEATURE_FLAGS; the others are kept."
       parameter name: :id, in: :path, type: :integer, required: true, description: "Hub ID"
       parameter name: :hub, in: :body, schema: {
         type: :object,
@@ -3312,6 +3374,11 @@ describe "Admin API" do
                   messages: {type: :integer, example: 5000},
                   documents: {type: :integer, example: 2000}
                 }
+              },
+              allowed_features: {
+                type: :object,
+                additionalProperties: {type: :boolean},
+                example: {"SIGNAL" => true}
               }
             }
           }

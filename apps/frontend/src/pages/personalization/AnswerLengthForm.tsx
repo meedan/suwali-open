@@ -12,6 +12,7 @@ import styles from './Personalization.module.css';
 import PersonalizationFormFooter from './PersonalizationFormFooter';
 import { personalizationFormMessages } from './personalizationFormMessages';
 import { personalizationMessages } from './personalizationSections';
+import TuningPreview from './TuningPreview';
 import TuningSuggestionReasons from './TuningSuggestionReasons';
 import { PartStatus, RecommendedBadge } from './TuningText';
 
@@ -55,62 +56,65 @@ const AnswerLengthForm = ({ hub, suggestions, onSuccess, onError }: AnswerLength
   };
 
   return (
-    <div className={styles.personalizationFormWrapper}>
-      <fieldset aria-label={intl.formatMessage(personalizationMessages.answerLength)} className={styles.fieldGroup}>
-        <div className={styles.optionCards}>
-          {ANSWER_LENGTHS.map(length => (
-            <RadioCard
-              key={length}
-              name="answer-length"
-              size="large"
-              title={
-                <>
-                  <FormattedMessage {...answerLengthLabels[length]} />
-                  {length === DEFAULT_ANSWER_LENGTH && (
-                    <span className={styles.defaultBadge}>
-                      <FormattedMessage
-                        id="global.default"
-                        defaultMessage="Default"
-                        description="Label or title for a default status of an item or selection"
-                      />
-                    </span>
-                  )}
-                  {length === recommended && <RecommendedBadge matches={status === 'matches'} />}
-                </>
-              }
-              description={<FormattedMessage {...answerLengthDescriptions[length]} />}
-              value={length}
-              selected={selected === length}
-              onChange={() => setSelected(length)}
-            />
-          ))}
-        </div>
-      </fieldset>
+    <>
+      <div className={styles.personalizationFormWrapper}>
+        <fieldset aria-label={intl.formatMessage(personalizationMessages.answerLength)} className={styles.fieldGroup}>
+          <div className={styles.optionCards}>
+            {ANSWER_LENGTHS.map(length => (
+              <RadioCard
+                key={length}
+                name="answer-length"
+                size="large"
+                title={
+                  <>
+                    <FormattedMessage {...answerLengthLabels[length]} />
+                    {length === DEFAULT_ANSWER_LENGTH && (
+                      <span className={styles.defaultBadge}>
+                        <FormattedMessage
+                          id="global.default"
+                          defaultMessage="Default"
+                          description="Label or title for a default status of an item or selection"
+                        />
+                      </span>
+                    )}
+                    {length === recommended && <RecommendedBadge matches={status === 'matches'} />}
+                  </>
+                }
+                description={<FormattedMessage {...answerLengthDescriptions[length]} />}
+                value={length}
+                selected={selected === length}
+                onChange={() => setSelected(length)}
+              />
+            ))}
+          </div>
+        </fieldset>
 
-      {recommended && (
-        <TuningSuggestionReasons
-          status={status}
-          parts={[{
-            key: 'length',
-            label: <FormattedMessage {...answerLengthLabels[recommended]} />,
-            status: <PartStatus status={status} />,
-            reasons,
-          }]}
-          onUseRecommended={selected === recommended ? undefined : () => setSelected(recommended)}
+        {recommended && (
+          <TuningSuggestionReasons
+            status={status}
+            parts={[{
+              key: 'length',
+              label: <FormattedMessage {...answerLengthLabels[recommended]} />,
+              status: <PartStatus status={status} />,
+              reasons,
+            }]}
+            onUseRecommended={selected === recommended ? undefined : () => setSelected(recommended)}
+          />
+        )}
+
+        <PersonalizationFormFooter
+          // Saving while a recommendation is open records the choice, even when it is the current length
+          canSave={open || selected !== current}
+          isSubmitting={isSubmitting}
+          saveLabel={intl.formatMessage(personalizationFormMessages.answerLengthSave)}
+          secondaryAction={open ? { label: intl.formatMessage(messages.keepCurrent) } : 'discard'}
+          showSecondary={open || selected !== current}
+          onSave={() => save(selected)}
+          onSecondary={open ? keepCurrent : () => setSelected(current)}
         />
-      )}
-
-      <PersonalizationFormFooter
-        // Saving while a recommendation is open records the choice, even when it is the current length
-        canSave={open || selected !== current}
-        isSubmitting={isSubmitting}
-        saveLabel={intl.formatMessage(personalizationFormMessages.answerLengthSave)}
-        secondaryAction={open ? { label: intl.formatMessage(messages.keepCurrent) } : 'discard'}
-        showSecondary={open || selected !== current}
-        onSave={() => save(selected)}
-        onSecondary={open ? keepCurrent : () => setSelected(current)}
-      />
-    </div>
+      </div>
+      <TuningPreview hubId={hub.id} tuning={{ answer_length: selected }} />
+    </>
   );
 };
 

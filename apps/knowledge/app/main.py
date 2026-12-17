@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 from loguru import logger
 
+from app.core.llm_config import load_llm_config, log_llm_profile_report
 from app.core.logging import setup_logging, setup_sentry
 from app.routes import chat, document, embed, health, language, preview, summarize, topics
 from app.services.embedder_factory import EmbedderFactory
@@ -26,6 +27,7 @@ setup_sentry(env)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     setup_logging()
+    log_llm_profile_report(load_llm_config(None))
 
     try:
         embedder = await asyncio.to_thread(EmbedderFactory.get_embedder, purpose="query")

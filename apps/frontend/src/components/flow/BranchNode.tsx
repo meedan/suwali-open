@@ -13,10 +13,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@ui-components/layout/P
 import styles from './FlowNode.module.css';
 import DataSourceItems from "./node-content/DataSourceItems";
 import nodeContentStyles from './node-content/NodeContent.module.css';
+import QuestionTopics from "./node-content/QuestionTopics";
 import Rewriter from "./node-content/Rewriter";
 
 
-type BranchNodeTypes = 'data_source_items' | 'rewriter';
+type BranchNodeTypes = 'data_source_items' | 'question_topics' | 'rewriter';
 
 type BranchNodeProps = {
   data: {
@@ -32,11 +33,13 @@ const BranchNode = ({ data }: BranchNodeProps) => {
   const { inlineStart, inlineEnd, popoverSide } = useFlowDirection();
   const icon = {
     data_source_items: <Icon id="database" />,
+    question_topics: <Icon id="filter" />,
     rewriter: <Icon id="analyze" />,
   };
 
   const node = {
     data_source_items: <DataSourceItems dataSourceItems={data.dataSourceItems} />,
+    question_topics: <QuestionTopics metadata={data.metadata} />,
     rewriter: <Rewriter metadata={data.metadata} />,
   };
 
@@ -46,6 +49,13 @@ const BranchNode = ({ data }: BranchNodeProps) => {
         id="global.messageNodeactionDataSourceItems"
         defaultMessage="Query"
         description="Label that represents a diagram node relates to data sources"
+      />
+    ),
+    question_topics: (
+      <FormattedMessage
+        id="questionTopics.nodeAction"
+        defaultMessage="Filter"
+        description="Label of a conversation flow step where the chatbot narrows its search to documents on the end-user question’s topics"
       />
     ),
     rewriter: (
@@ -65,6 +75,13 @@ const BranchNode = ({ data }: BranchNodeProps) => {
         description="Reusable label for Data Sources page or list title"
       />
     ),
+    question_topics: (
+      <FormattedMessage
+        id="global.topics"
+        defaultMessage="Topics"
+        description="Label for the topics from a message or document"
+      />
+    ),
     rewriter: (
       <FormattedMessage
         id="global.userMessage"
@@ -82,6 +99,7 @@ const BranchNode = ({ data }: BranchNodeProps) => {
             styles.node,
             {
               [styles.dataSourceItems]: data.type === 'data_source_items',
+              [styles.questionTopics]: data.type === 'question_topics',
               [styles.rewriter]: data.type === 'rewriter',
             }
           ])}>
@@ -124,6 +142,7 @@ const BranchNode = ({ data }: BranchNodeProps) => {
             nodeContentStyles.nodeContentWrapper,
             {
               [nodeContentStyles.dataSourceItems]: data.type === 'data_source_items',
+              [nodeContentStyles.questionTopics]: data.type === 'question_topics',
               [nodeContentStyles.rewriter]: data.type === 'rewriter',
             }
           ])}

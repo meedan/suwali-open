@@ -223,6 +223,20 @@ classDiagram
 
     Hub --> MessagingIntegration : has
 
+    class LiveLookup {
+        +int hub_id
+        +str name
+        +text description
+        +str source_label
+        +json request
+        +json inputs
+        +json response
+        +json secrets
+        +boolean enabled
+    }
+
+    Hub --> LiveLookup : has
+
     class MessageReport {
         +int message_id
         +int reported_by_id
@@ -314,7 +328,7 @@ classDiagram
 
 **Document**: A Document is an individual piece of knowledge extracted from a source. Examples: a PDF file from a Google Drive folder, a blog post, a relevant WhatsApp message, etc.
 
-**Notebook**: A container that belongs to a hub and groups related notes created by users, and other entities (conversation messages, source documents, etc.) with optional published status. When it's published, its summary is used to feed the knowledge graph.
+**Notebook**: A container that belongs to a hub and groups related notes created by users, and other entities (conversation messages, source documents, etc.) with optional published status. When it's published, its summary is used to feed the knowledge graph. Until it's published, it's private to the user who created it.
 
 **Note**: A text-based entry within a notebook, consisting of a title and body, created and timestamped by a user.
 

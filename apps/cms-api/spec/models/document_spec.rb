@@ -158,6 +158,13 @@ RSpec.describe Document, type: :model do
     expect(document.reload.sync_status).to eq("pending")
   end
 
+  it "re-ingests an active document when its publication date changes" do
+    document = create(:document, active: true)
+    expect(KnowledgeServiceWorker).to receive(:perform_in).with(30.seconds, "ingest_document", document.id)
+    document.update!(published_at: "2026-01-15")
+    expect(document.reload.sync_status).to eq("pending")
+  end
+
   it "does not re-ingest a paused document when its summary changes" do
     document = create(:document, active: false)
     expect(KnowledgeServiceWorker).not_to receive(:perform_in)
@@ -891,6 +898,23 @@ RSpec.describe Document, type: :model do
     it "returns an empty string when there is no content" do
       document = create(:document, content: nil)
       expect(document.content_snippet).to eq("")
+    end
+  end
+
+  describe "#display_title" do
+    it "drops the extension and underscores from a file's name" do
+      document = build(:document, document_type: :pdf, title: "Voter_registration-guide_v2.0.PDF")
+      expect(document.display_title).to eq("Voter registration-guide v2.0")
+    end
+
+    it "keeps the title of documents that are not files" do
+      document = build(:document, document_type: :blog_post, title: "my_post.pdf")
+      expect(document.display_title).to eq("my_post.pdf")
+    end
+
+    it "keeps the title when nothing would be left" do
+      document = build(:document, document_type: :txt, title: "_.txt")
+      expect(document.display_title).to eq("_.txt")
     end
   end
 

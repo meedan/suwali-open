@@ -196,6 +196,24 @@ RSpec.describe User, type: :model do
     end
   end
 
+  describe ".ordered_by" do
+    it "sorts by the column, with empty values last in either direction" do
+      named_b = create(:user, name: "beth")
+      named_a = create(:user, name: "Ann")
+      unnamed = create(:user, name: "")
+
+      expect(User.ordered_by("name", "asc").to_a).to eq([named_a, named_b, unnamed])
+      expect(User.ordered_by("name", "desc").to_a).to eq([named_b, named_a, unnamed])
+    end
+
+    it "falls back to newest created first for an unknown column or direction" do
+      older = create(:user, created_at: 2.days.ago)
+      newer = create(:user, created_at: 1.day.ago)
+
+      expect(User.ordered_by("id; DROP TABLE users", "sideways").to_a).to eq([newer, older])
+    end
+  end
+
   describe "password complexity" do
     # The policy applies to the whole password, not to each line of it: a multi-line
     # password used to be checked one line at a time and rejected even when compliant.

@@ -19,6 +19,7 @@ vi.mock('./PreviewModalBase', () => ({
 vi.mock('@services/DocumentsService', () => ({
   fetchDocument: vi.fn(),
   updateDocumentPublicUrl: vi.fn(),
+  updateDocumentPublishedAt: vi.fn(),
   updateDocumentSummary: vi.fn(),
 }));
 

@@ -1,6 +1,9 @@
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
+
 from app.core.constants import (
     GROUPED_CONTEXT_PREFIX,
     OTHER_PASSAGES_HEADING,
@@ -1694,3 +1697,21 @@ def test_place_gate_runs_after_the_claim_gate(mock_create: MagicMock) -> None:
     assert result is False
     assert subject_out.contradicted_claim == "the permit office closes at 6pm"
     assert subject_out.missing_place == ""
+
+
+@patch("app.services.answer_judge.create_chat_model")
+def test_judge_parses_trailing_comma_after_last_field(mock_create: MagicMock) -> None:
+    calls = {"n": 0}
+    # the shape seen in integration logs: the last field followed by a comma before the closing brace
+    content = '{\n  "is_adequate": true,\n  "reasoning": "The answer is grounded",\n  "named_entity_claims": [],\n}'
+
+    def _model(_prompt: object) -> AIMessage:
+        calls["n"] += 1
+        return AIMessage(content=content, response_metadata={"finish_reason": "stop"})
+
+    mock_create.return_value = RunnableLambda(_model)
+
+    result = _judge_for_llm_tests().evaluate("What is the capital of France?", "Paris is the capital [1].")
+
+    assert result is True
+    assert calls["n"] == 1

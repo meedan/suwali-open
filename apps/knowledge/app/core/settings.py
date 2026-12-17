@@ -6,11 +6,13 @@ which reads the hub set with ``hub_id_context``. Components that need only one p
 (``settings.llm``, ``settings.hub``).
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from app.core.config import Config
 from app.core.hub_config import HubConfig, current_hub, load_hub_config
 from app.core.llm_config import LLMConfig, load_llm_config
+from app.models.live_lookup import LiveLookupConfig
 
 
 @dataclass(frozen=True)
@@ -18,6 +20,7 @@ class Settings:
     app: Config  # environment, process-wide
     hub: HubConfig  # S3 YAML, per hub
     llm: LLMConfig  # S3 YAML, per hub
+    live_lookups: Sequence[LiveLookupConfig] = ()  # sent by the cms with each chat; RAGRouter sets them
 
 
 def load_settings(hub_id: int | None) -> Settings:

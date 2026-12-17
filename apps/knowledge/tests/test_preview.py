@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.models.chat import ChatRequest, PersonalizationSettings
 from app.services.preview import (
@@ -29,13 +29,6 @@ def test_get_scenario_question_default() -> None:
     assert question == "Hello"
 
 
-def test_get_scenario_context_role_description() -> None:
-    context = _get_scenario_context("role_description")
-    assert "=== text ===" in context
-    assert "=== kg_rels ===" in context
-    assert "assistance" in context.lower()
-
-
 def test_get_scenario_context_unanswerable() -> None:
     context = _get_scenario_context("unanswerable_question")
     assert "=== text ===" in context
@@ -48,47 +41,42 @@ def test_get_scenario_context_error() -> None:
     assert "error" in context.lower()
 
 
+@patch("app.services.preview.role_description_reply", new_callable=AsyncMock)
 @patch("app.services.preview.PreviewRetriever")
-def test_generate_preview_response(mock_preview_retriever_class: MagicMock) -> None:
-    mock_retriever = MagicMock()
-    mock_result = MagicMock()
-    mock_result.answer = "I'm TestBot. I help users."
-    mock_retriever.graph_rag.search.return_value = mock_result
-    mock_preview_retriever_class.return_value = mock_retriever
-
-    personalization = PersonalizationSettings(name="TestBot", tone="journalist")
+def test_generate_preview_response_role_description_uses_the_chat_reply(
+    mock_preview_retriever_class: MagicMock, mock_role_description_reply: AsyncMock
+) -> None:
+    """The grounded RAG prompt's refusal rule outranks a persona, so the preview uses chat's identity reply."""
+    mock_role_description_reply.return_value = "I'm TestBot. I help users."
+    personalization = PersonalizationSettings(name="TestBot", tone="journalist", default_language="pt")
 
     result = generate_preview_response("role_description", personalization)
 
-    assert "TestBot" in result
-    mock_preview_retriever_class.assert_called_once()
-    mock_retriever.graph_rag.search.assert_called_once()
+    assert result == "I'm TestBot. I help users."
+    mock_preview_retriever_class.assert_not_called()
+    chat_request, lang, _settings = mock_role_description_reply.call_args.args
+    assert chat_request.message == _get_scenario_question("role_description", "pt")
+    assert chat_request.personalization.name == "TestBot"
+    assert lang == "pt"
 
 
-@patch("app.services.preview.PreviewRetriever")
-def test_generate_preview_response_with_external_resources(mock_preview_retriever_class: MagicMock) -> None:
-    mock_retriever = MagicMock()
-    mock_result = MagicMock()
-    mock_result.answer = "Check https://example.com/guide for more info."
-    mock_retriever.graph_rag.search.return_value = mock_result
-    mock_preview_retriever_class.return_value = mock_retriever
-
+@patch("app.services.preview.role_description_reply", new_callable=AsyncMock)
+def test_generate_preview_response_role_description_gets_only_its_resources(
+    mock_role_description_reply: AsyncMock,
+) -> None:
     from app.models.chat import ExternalResource
 
-    personalization = PersonalizationSettings(
-        name="HelpBot",
-        tone="advocate",
-        external_resources=[
-            ExternalResource(
-                title="https://example.com/guide", description="User guide", scenarios=["role_description"]
-            )
-        ],
+    role_resource = ExternalResource(
+        title="https://example.com/guide", description="User guide", scenarios=["role_description"]
     )
+    speak_resource = ExternalResource(title="support@example.org", scenarios=["speak_to_person"])
+    personalization = PersonalizationSettings(name="HelpBot", external_resources=[role_resource, speak_resource])
+    mock_role_description_reply.return_value = "HelpBot helps. See https://example.com/guide."
 
-    result = generate_preview_response("role_description", personalization)
+    generate_preview_response("role_description", personalization)
 
-    assert "https://example.com/guide" in result
-    mock_preview_retriever_class.assert_called_once()
+    chat_request = mock_role_description_reply.call_args.args[0]
+    assert chat_request.personalization.external_resources == [role_resource]
 
 
 def test_get_scenario_question_first_message() -> None:

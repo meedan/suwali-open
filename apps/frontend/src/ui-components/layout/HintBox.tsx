@@ -1,7 +1,18 @@
 import clsx from 'clsx';
+import { defineMessages, useIntl } from 'react-intl';
+
+import Button from '@ui-components/input/Button';
 
 import styles from './HintBox.module.css';
 import Icon from './Icon';
+
+const messages = defineMessages({
+  close: {
+    id: 'global.close',
+    defaultMessage: 'Close',
+    description: 'Reusable label for close dialog buttons or similar',
+  },
+});
 
 type HintBoxProps = {
   className?: string;
@@ -12,6 +23,7 @@ type HintBoxProps = {
   actions?: React.ReactNode;
   noIcon?: boolean;
   size?: 'small' | 'large';
+  onDismiss?: () => void;
 };
 
 const iconMap = {
@@ -31,7 +43,10 @@ const HintBox = ({
   actions,
   noIcon = false,
   size = 'small',
+  onDismiss,
 }: HintBoxProps) => {
+  const intl = useIntl();
+
   return (
     <div className={clsx(
       className,
@@ -64,6 +79,15 @@ const HintBox = ({
           </div>
         )}
       </div>
+      {onDismiss && (
+        <Button
+          aria-label={intl.formatMessage(messages.close)}
+          iconLeft={<Icon id="x" aria-hidden />}
+          size="small"
+          themeMode
+          onClick={onDismiss}
+        />
+      )}
     </div>
   );
 };

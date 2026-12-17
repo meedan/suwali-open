@@ -1,0 +1,17 @@
+# Answered without the bot (see create_answered_message), dated days_ago while the hub paid
+- body: Can we connect the bot to our WhatsApp number?
+  answer: Yes. Hub admins can connect WhatsApp from the messaging integrations page, and the bot then answers readers there from the same sources.
+  days_ago: 360
+  conversation_participant: canceled-admin@example.org
+- body: Where do the chatbot's answers come from?
+  answer: |
+    The answers come only from your organization's own verified data, reporting and archives. The language model is given chunks of your content, and of the conversation, and draws its response directly from them.
+  sources: [Suwali FAQ]
+  days_ago: 240
+  conversation_participant: canceled-editor@example.org
+  notebook_name: Listener questions
+- body: Is what listeners send the bot used to train AI models?
+  answer: No. Conversation data isn't used to train AI models.
+  sources: [Suwali FAQ]
+  days_ago: 75
+  conversation_participant: canceled-admin@example.org

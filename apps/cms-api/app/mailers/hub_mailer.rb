@@ -6,7 +6,7 @@ class HubMailer < ActionMailer::Base
   def join_request(hub, user)
     @hub_name = hub.name
     @user_email = user.email
-    @review_editors_url = "#{ENV.fetch("FRONTEND_URL", "http://localhost:5173")}/dashboard?hubSettings=team"
+    @review_editors_url = "#{ENV.fetch("FRONTEND_URL", "http://localhost:5173")}/hub/#{hub.id}/dashboard?hubSettings=team"
     admin_emails = hub.admins.map(&:email).compact
     mail(to: admin_emails, subject: t("mailer_hub_join_request_subject", hub_name: @hub_name))
   end
@@ -24,42 +24,43 @@ class HubMailer < ActionMailer::Base
 
   def welcome_new_member(hub, user)
     @hub_name = hub.name
-    @frontend_url = ENV.fetch("FRONTEND_URL", "http://localhost:5173")
+    @hub_url = "#{ENV.fetch("FRONTEND_URL", "http://localhost:5173")}/hub/#{hub.id}/dashboard"
     mail(to: user.email, subject: t("mailer_hub_welcome_new_member_subject", hub_name: @hub_name))
   end
 
-  def trial_welcome(user)
-    set_trial_email_vars(user, "mailer_hub_trial_welcome_body")
-    mail(to: user.email, from: sales_from, subject: t("mailer_hub_trial_welcome_subject"))
+  def trial_welcome(email, name, _hub_name)
+    set_trial_email_vars(email, name, "mailer_hub_trial_welcome_body")
+    mail(to: email, from: sales_from, subject: t("mailer_hub_trial_welcome_subject"))
   end
 
-  def trial_halfway(user)
-    set_trial_email_vars(user, "mailer_hub_trial_halfway_body",
+  def trial_halfway(email, name, _hub_name)
+    set_trial_email_vars(email, name, "mailer_hub_trial_halfway_body",
       personalization_link: linkify("https://www.suwali.io/resources/#set-up-personalization"))
-    mail(to: user.email, from: sales_from, subject: t("mailer_hub_trial_halfway_subject"))
+    mail(to: email, from: sales_from, subject: t("mailer_hub_trial_halfway_subject"))
   end
 
-  def trial_one_week_left(user)
-    set_trial_email_vars(user, "mailer_hub_trial_one_week_left_body",
+  def trial_one_week_left(email, name, _hub_name)
+    set_trial_email_vars(email, name, "mailer_hub_trial_one_week_left_body",
       whatsapp_link: linkify("https://www.suwali.io/resources/#connect-whatsapp"))
-    mail(to: user.email, from: sales_from, subject: t("mailer_hub_trial_one_week_left_subject"))
+    mail(to: email, from: sales_from, subject: t("mailer_hub_trial_one_week_left_subject"))
   end
 
-  def trial_three_days_left(user)
-    set_trial_email_vars(user, "mailer_hub_trial_three_days_left_body")
-    mail(to: user.email, from: sales_from, subject: t("mailer_hub_trial_three_days_left_subject"))
+  def trial_three_days_left(email, name, _hub_name)
+    set_trial_email_vars(email, name, "mailer_hub_trial_three_days_left_body")
+    mail(to: email, from: sales_from, subject: t("mailer_hub_trial_three_days_left_subject"))
   end
 
-  def trial_ends_tomorrow(user)
-    set_trial_email_vars(user, "mailer_hub_trial_ends_tomorrow_body")
-    mail(to: user.email, from: sales_from, subject: t("mailer_hub_trial_ends_tomorrow_subject"))
+  def trial_ends_tomorrow(email, name, _hub_name)
+    set_trial_email_vars(email, name, "mailer_hub_trial_ends_tomorrow_body")
+    mail(to: email, from: sales_from, subject: t("mailer_hub_trial_ends_tomorrow_subject"))
   end
 
-  def trial_hub_deleted(user)
-    set_trial_email_vars(user, "mailer_hub_trial_hub_deleted_body",
+  def trial_hub_deleted(email, name, hub_name)
+    set_trial_email_vars(email, name, "mailer_hub_trial_hub_deleted_body",
+      hub_name: ERB::Util.html_escape(hub_name),
       suwali_link: linkify("https://suwali.io"))
     @greeting_name = nil
-    mail(to: user.email, from: sales_from, subject: t("mailer_hub_trial_hub_deleted_subject"))
+    mail(to: email, from: sales_from, subject: t("mailer_hub_trial_hub_deleted_subject", hub_name: hub_name))
   end
 
   private
@@ -68,8 +69,8 @@ class HubMailer < ActionMailer::Base
     ENV.fetch("SALES_EMAIL_FROM", ENV.fetch("EMAIL_FROM", "no-reply@suwali.io"))
   end
 
-  def set_trial_email_vars(user, body_key, **extra)
-    @greeting_name = user.name.presence || user.email
+  def set_trial_email_vars(email, name, body_key, **extra)
+    @greeting_name = name.presence || email
     support_email = ENV.fetch("SUPPORT_EMAIL", "support@suwali.io")
     demo_link = AppInfo.schedule_demo_link
     @body = t(body_key,

@@ -2,7 +2,7 @@ import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { fetchSuperAdmins } from '@services/AdminService';
 
@@ -43,7 +43,7 @@ describe('PlatformAdmins', () => {
 
     renderPage();
 
-    expect(screen.queryByRole('columnheader', { name: 'Email' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: /^Email/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/No platform admins/)).not.toBeInTheDocument();
   });
 
@@ -53,6 +53,22 @@ describe('PlatformAdmins', () => {
     renderPage();
 
     expect(await screen.findByText('We couldn’t load the platform admins.')).toBeInTheDocument();
-    expect(screen.queryByRole('columnheader', { name: 'Email' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: /^Email/ })).not.toBeInTheDocument();
+  });
+
+  it('lists admins by email, and sorts write admins first from the access header', async () => {
+    vi.mocked(fetchSuperAdmins).mockResolvedValue([
+      { id: 1, email: 'bea@meedan.com', admin_write_access: true, created_at: '2026-01-01T00:00:00Z' },
+      { id: 2, email: 'ana@meedan.com', admin_write_access: false, created_at: '2026-01-01T00:00:00Z' },
+    ]);
+    const emails = () => screen.getAllByRole('link').map(link => link.textContent);
+
+    renderPage();
+
+    await screen.findByRole('link', { name: 'ana@meedan.com' });
+    expect(emails()).toEqual(['ana@meedan.com', 'bea@meedan.com']);
+
+    fireEvent.click(within(screen.getByRole('columnheader', { name: /^Access/ })).getByRole('button', { name: 'Sort by this column' }));
+    expect(emails()).toEqual(['bea@meedan.com', 'ana@meedan.com']);
   });
 });

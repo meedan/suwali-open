@@ -211,6 +211,17 @@ RSpec.describe KnowledgeService do
       expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| JSON.parse(req.body)["hub_tuning"] == tuning }
     end
 
+    it "sends the live lookups only when given" do
+      stub_request(:post, "#{base_url}/chat/").to_return(status: 200, body: job_response.to_json)
+      live_lookups = [{"name" => "polling_station"}]
+
+      described_class.chat(hub_id, message_id, message)
+      described_class.chat(hub_id, message_id, message, [], {}, [], nil, {}, live_lookups)
+
+      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| !JSON.parse(req.body).key?("live_lookups") }.once
+      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| JSON.parse(req.body)["live_lookups"] == live_lookups }.once
+    end
+
     it "raises on failure" do
       stub_request(:post, "#{base_url}/chat/")
         .to_return(status: 400, body: "Bad Request")
@@ -218,6 +229,26 @@ RSpec.describe KnowledgeService do
       expect {
         described_class.chat(hub_id, message_id, message)
       }.to raise_error(KnowledgeService::Error, /failed/)
+    end
+
+    it "logs failures with identifiers only, leaving out the user's content and the callback token" do
+      stub_request(:post, "#{base_url}/chat/").to_return(status: 500, body: "Internal Server Error")
+      expect(LogService).to receive(:log) do |_level, _context, logged|
+        expect(logged).to include("\"hub_id\":#{hub_id}", "\"message_id\":#{message_id}")
+        expect(logged).not_to include(message, "Previous message", "Lisbon", "test_token")
+      end
+
+      expect {
+        described_class.chat(hub_id, message_id, message, history, {city: "Lisbon"})
+      }.to raise_error(KnowledgeService::Error)
+    end
+
+    it "raises without the response body, which can echo the request" do
+      stub_request(:post, "#{base_url}/chat/").to_return(status: 500, body: "Failed to answer: #{message}")
+
+      expect {
+        described_class.chat(hub_id, message_id, message)
+      }.to raise_error(KnowledgeService::Error, "Request to endpoint /chat failed with status 500")
     end
   end
 
@@ -265,6 +296,17 @@ RSpec.describe KnowledgeService do
 
       expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| !JSON.parse(req.body).key?("personalization") }.once
       expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| JSON.parse(req.body)["personalization"] == personalization }.once
+    end
+
+    it "sends the live lookups only when given" do
+      stub_request(:post, "#{base_url}/chat/").to_return(status: 200, body: {answer: "An answer."}.to_json)
+      live_lookups = [{"name" => "polling_station"}]
+
+      described_class.chat_preview(hub_id, message)
+      described_class.chat_preview(hub_id, message, {}, {}, live_lookups)
+
+      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| !JSON.parse(req.body).key?("live_lookups") }.once
+      expect(WebMock).to have_requested(:post, "#{base_url}/chat/").with { |req| JSON.parse(req.body)["live_lookups"] == live_lookups }.once
     end
   end
 
@@ -501,6 +543,18 @@ RSpec.describe KnowledgeService do
         described_class.ingest(hub_id, document_id, file_url)
       }.to raise_error(KnowledgeService::Error, /timed out after/)
     end
+
+    it "logs timeouts without the callback token" do
+      stub_request(:post, "#{base_url}/document/").to_raise(Faraday::TimeoutError.new("timeout"))
+      expect(LogService).to receive(:log) do |_level, _context, logged|
+        expect(logged).to include(document_id.to_json)
+        expect(logged).not_to include("test_token")
+      end
+
+      expect {
+        described_class.ingest(hub_id, document_id, file_url)
+      }.to raise_error(KnowledgeService::Error)
+    end
   end
 
   describe ".request with network errors" do
@@ -552,6 +606,14 @@ RSpec.describe KnowledgeService do
       expect {
         described_class.embed("What is love?")
       }.to raise_error(KnowledgeService::TooLongMessageError)
+    end
+
+    it "raises on 422 without the response body, which can echo the request" do
+      stub_request(:post, "#{base_url}/embed/").to_return(status: 422, body: {detail: "Question too long: What is love?"}.to_json)
+
+      expect {
+        described_class.embed("What is love?")
+      }.to raise_error(KnowledgeService::TooLongMessageError, "Request to endpoint /embed was rejected with status 422")
     end
   end
 

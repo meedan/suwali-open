@@ -14,6 +14,7 @@ class Hub < ApplicationRecord
   has_many :external_users, dependent: :destroy
   has_many :external_resources, dependent: :destroy
   has_many :topics, dependent: :destroy
+  has_many :live_lookups, dependent: :destroy
   belongs_to :organization
 
   enum :plan, {free: 0, enterprise: 1, free_unrestricted: 2, standard: 3, pro: 4, subsidized: 5}, validate: true
@@ -25,6 +26,14 @@ class Hub < ApplicationRecord
   CUSTOM_LIMIT_KEYS = %w[sources messages documents sms].freeze
   # Custom-limit keys whose value is a boolean feature toggle rather than a numeric cap.
   BOOLEAN_CUSTOM_LIMIT_KEYS = %w[sms].freeze
+
+  # Platform Admin lists these with their description from en.yml, and the admin API rejects any other flag
+  FEATURE_FLAGS = {
+    "CONVERSATION_COMPOSE_ATTACH" => :feature_flag_conversation_compose_attach,
+    "LIVE_LOOKUPS" => :feature_flag_live_lookups,
+    "RECENT_CONTENT_TUNING" => :feature_flag_recent_content_tuning,
+    "SIGNAL" => :feature_flag_signal
+  }.freeze
 
   # Knowledge Service behaviour hub admins switch on (see #knowledge_tuning); an unset key is off
   BOOLEAN_TUNING_KEYS = %w[recency_first election_guardrails].freeze
@@ -242,6 +251,13 @@ class Hub < ApplicationRecord
     )
   end
 
+  # nil without the flag, so chats go without lookups
+  def live_lookups_for_knowledge_service
+    return unless allowed_features.to_h["LIVE_LOOKUPS"] == true
+
+    live_lookups.enabled.map(&:for_knowledge_service)
+  end
+
   def admins
     hub_memberships.where(role: :admin, approved: true).includes(:user).map(&:user)
   end
@@ -305,7 +321,8 @@ class Hub < ApplicationRecord
 
     I18n.with_locale(default_language || I18n.default_locale) do
       admins.each do |admin|
-        HubMailer.public_send(step, admin).deliver_later
+        # Plain values, as the hub and its orphaned admins are gone by the time the deleted-hub email is sent
+        HubMailer.public_send(step, admin.email, admin.name, name).deliver_later
       end
     end
 

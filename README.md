@@ -77,18 +77,8 @@ make up-rebuild-cms-api
 #### Login
 After building and running, you should be able to access the application interface at http://localhost:5173.
 
-Our seed script creates 3 different hubs:
-1. one that has only one user, and is empty,
-2. two that have a few users and minimal data.
-
-The script prints each hub's users' username and password.
-Here are some credentials examples:
-- **Hub 1 – Username:** `francis@example.org`
-- **Hub 2 – Username:** `user@example.org`
-- **Hub 3 – Username:** `laxmi@example.org`
-- **Password:** `xyz123@@`
-
-For more information on seeding go to the [CMS-API README](apps/cms-api/README.md).
+The seed script creates demo hubs and prints each one's logins. Every password is `xyz123@@`.
+For what each hub covers, see [Seeding data](apps/cms-api/README.md#6-seeding-data) in the CMS API README.
 
 #### Open a Bash session
 You can open a Bash session in any running container this way: `docker compose -p suwali -f docker-compose-development.yml exec <name> bash`, where `<name>` can be `cms-api`, `frontend`, `knowledge`, etc.

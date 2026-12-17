@@ -54,6 +54,18 @@ def truncated_finish_reason(message: BaseMessage) -> str | None:
     return None
 
 
+def completion_usage(message: BaseMessage) -> dict[str, int]:
+    """Output-token, reasoning-token and visible-character counts for a completion, where the provider reports them."""
+    usage: Any = getattr(message, "usage_metadata", None) or {}
+    details = usage.get("output_token_details") or {}
+    content = message.content if isinstance(message.content, str) else ""
+    return {
+        "output_tokens": int(usage.get("output_tokens") or 0),
+        "reasoning_tokens": int(details.get("reasoning") or 0),
+        "visible_chars": len(content.strip()),
+    }
+
+
 def is_truncated_completion(message: BaseMessage) -> bool:
     return truncated_finish_reason(message) is not None
 

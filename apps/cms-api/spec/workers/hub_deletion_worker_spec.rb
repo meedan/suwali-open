@@ -1,6 +1,8 @@
 require "rails_helper"
 
 RSpec.describe HubDeletionWorker, type: :worker do
+  include ActiveJob::TestHelper
+
   let(:grace_period) { Hub.trial_deletion_grace_period }
 
   describe "#perform" do
@@ -67,9 +69,23 @@ RSpec.describe HubDeletionWorker, type: :worker do
         allow(KnowledgeServiceWorker).to receive(:perform_in)
 
         mailer = double(deliver_later: nil)
-        expect(HubMailer).to receive(:trial_hub_deleted).with(admin).and_return(mailer)
+        expect(HubMailer).to receive(:trial_hub_deleted).with(admin.email, admin.name, hub.name).and_return(mailer)
 
         described_class.new.perform(hub.id)
+      end
+
+      it "delivers trial_hub_deleted once the hub and its orphaned admin are gone" do
+        admin = create(:hub_membership, hub: hub, role: :admin).user
+        allow(LogService).to receive(:log)
+        allow(KnowledgeServiceWorker).to receive(:perform_in)
+
+        described_class.new.perform(hub.id)
+        perform_enqueued_jobs
+
+        mail = ActionMailer::Base.deliveries.last
+        expect(User.exists?(admin.id)).to be(false)
+        expect(mail.to).to eq([admin.email])
+        expect(mail.subject).to eq("#{hub.name} has been removed from Suwali")
       end
 
       it "does not send email when trial_emails_enabled is false" do

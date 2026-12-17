@@ -19,6 +19,7 @@ import ParsedText from "@ui-components/layout/ParsedText";
 import MarkdownPreview from '@components/MarkdownPreview';
 
 import styles from './DocumentPreviewModal.module.css';
+import DocumentPublishedAtField from './DocumentPublishedAtField';
 import DocumentSummary from './DocumentSummary';
 import EditableUrl from './EditableUrl';
 import PreviewDetails from './PreviewDetails';
@@ -43,6 +44,7 @@ type DocumentPreviewModalProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSavePublicUrl?: (publicUrl: string) => Promise<void>;
+  onSavePublishedAt?: (publishedAt: string) => Promise<void>;
   onSaveSummary?: (summary: string) => Promise<void>;
   onTogglePause?: () => void;
   onTogglePriorityTier?: () => void;
@@ -57,6 +59,7 @@ const DocumentPreviewModal = ({
   open,
   onOpenChange,
   onSavePublicUrl,
+  onSavePublishedAt,
   onSaveSummary,
   onTogglePause,
   onTogglePriorityTier,
@@ -138,7 +141,9 @@ const DocumentPreviewModal = ({
             {document.document_size}
           </PreviewDetails.Field>
         )}
-        {publishedAt && (
+        {onSavePublishedAt ? (
+          <DocumentPublishedAtField key={document.id} value={publishedAt ?? null} onSave={onSavePublishedAt} />
+        ) : publishedAt && (
           <PreviewDetails.Field
             label={
               <FormattedMessage
@@ -161,21 +166,6 @@ const DocumentPreviewModal = ({
           }
         >
           <PreviewDetailsDate value={document.updated_at} />
-        </PreviewDetails.Field>
-        <PreviewDetails.Field
-          label={
-            <FormattedMessage
-              id="previewDetails.note"
-              defaultMessage="Note"
-              description="Label for a note about an item"
-            />
-          }
-        >
-          <FormattedMessage
-            id="previewDetails.formattingInconsistent"
-            defaultMessage="Formatting may be inconsistent from source."
-            description="Warning that the preview of a document may not be formatted as the document is in its source"
-          />
         </PreviewDetails.Field>
       </PreviewDetails.Section>
     </PreviewDetails>
@@ -244,6 +234,17 @@ const DocumentPreviewModal = ({
       open={open}
       onOpenChange={onOpenChange}
       title={titleNode}
+      titleContext={
+        <>
+          <Icon id="info" aria-hidden />
+          <FormattedMessage
+            id="previewDetails.formattingInconsistent"
+            defaultMessage="Formatting may be inconsistent from source."
+            description="Warning that the preview of a document may not be formatted as the document is in its source"
+            tagName="em"
+          />
+        </>
+      }
       details={details}
       detailsPlacement="side"
       topDetails={topDetails}

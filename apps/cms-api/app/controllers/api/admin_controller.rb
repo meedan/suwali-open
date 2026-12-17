@@ -11,7 +11,8 @@ module Api
 
     def hub_detail
       hub = Hub.includes(:organization, :messaging_integrations).find(params[:id])
-      render json: hub_row(hub, single_hub_aggregates(hub)).merge(profile_picture_url: hub.profile_picture_url, milestones: HubMilestonesService.new(hub.id).milestones)
+      feature_flags = Hub::FEATURE_FLAGS.map { |name, description_key| {name: name, description: I18n.t(description_key), enabled: hub.allowed_features.to_h[name] == true} }
+      render json: hub_row(hub, single_hub_aggregates(hub)).merge(profile_picture_url: hub.profile_picture_url, milestones: HubMilestonesService.new(hub.id).milestones, feature_flags: feature_flags)
     end
 
     def create_hub
@@ -27,7 +28,9 @@ module Api
       unless form.valid?
         return render json: {errors: form.errors.full_messages}, status: :unprocessable_content
       end
-      if hub.update(form.attrs)
+      attrs = form.attrs
+      attrs[:allowed_features] = hub.allowed_features.to_h.merge(attrs[:allowed_features]) if attrs.key?(:allowed_features)
+      if hub.update(attrs)
         render json: hub_row(hub, single_hub_aggregates(hub))
       else
         render json: {errors: hub.errors.full_messages}, status: :unprocessable_content
@@ -158,7 +161,8 @@ module Api
     end
 
     def users
-      users = User.with_attached_profile_picture.preload(hub_memberships: :hub).order(created_at: :desc, id: :desc)
+      users = User.with_attached_profile_picture.preload(hub_memberships: :hub)
+        .ordered_by(params[:sort_by], params[:sort_direction])
       term = params[:q].to_s.strip
       if term.present?
         pattern = "%#{User.sanitize_sql_like(term)}%"

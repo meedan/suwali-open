@@ -7,7 +7,7 @@ type EmptyStateProps = {
   actions?: React.ReactNode;
   className?: string;
   icon?: string;
-  layout?: 'block' | 'list';
+  layout?: 'block' | 'list' | 'paragraph';
   message?: string | React.ReactNode;
   size?: 'small' | 'default';
 };
@@ -27,6 +27,7 @@ const EmptyState = ({
       {
         [styles.sizeSmall]: size === 'small',
         [styles.layoutList]: layout === 'list',
+        [styles.layoutParagraph]: layout === 'paragraph',
       })
     }
   >

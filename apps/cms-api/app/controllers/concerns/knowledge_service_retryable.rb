@@ -34,11 +34,15 @@ module KnowledgeServiceRetryable
   private
 
   def set_resource_for_retry
-    resource_class = controller_name.classify.constantize
     # retry_sync calls require_member!(@resource.hub) before using it.
     # nosemgrep: unscoped-find-without-hub-authorization
-    @resource = resource_class.find(params[:id])
+    @resource = retry_scope.find(params[:id])
   rescue ActiveRecord::RecordNotFound
     render json: {error: I18n.t(:error_not_found)}, status: :not_found
+  end
+
+  # Overridden where some hub members can't see every record
+  def retry_scope
+    controller_name.classify.constantize
   end
 end

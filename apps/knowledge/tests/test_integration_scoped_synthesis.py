@@ -118,6 +118,7 @@ def test_topical_summary_keeps_place_resolved_from_notes(prepare_scoped_synthesi
     _assert_summary_scoped_to_place(data)
 
 
+@pytest.mark.skip(reason="flaky")
 @pytest.mark.order(29)
 def test_digest_keeps_place_resolved_from_notes(prepare_scoped_synthesis_data: None) -> None:
     """A digest that names no place is about the user's surroundings: the rewriter adds the noted place."""

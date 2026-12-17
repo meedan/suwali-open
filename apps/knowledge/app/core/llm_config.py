@@ -1,5 +1,6 @@
 import asyncio
 import threading
+from dataclasses import dataclass
 
 import httpx
 from langchain_aws import ChatBedrock
@@ -81,6 +82,7 @@ class LLMProfile(BaseModel):
     temperature: float | None = None
     max_tokens: int | None = None
     reasoning_effort: str | None = None
+    reasoning_token_reserve: int | None = None
 
 
 class LLMConfig(S3YamlSettings):
@@ -104,16 +106,16 @@ class LLMConfig(S3YamlSettings):
     llm_router_timeout_seconds: float = 15.0
     llm_router_max_retries: int = 1
 
-    llm_decomposer: LLMProfile = LLMProfile(model="gpt-5-mini", temperature=0.0, max_tokens=800, reasoning_effort="low")
-    llm_synthesizer: LLMProfile = LLMProfile(model="gpt-5-nano", reasoning_effort="low")
+    llm_decomposer: LLMProfile = LLMProfile(model="gpt-6-luna", temperature=0.0, max_tokens=800, reasoning_effort="low")
+    llm_synthesizer: LLMProfile = LLMProfile(model="gpt-6-luna", reasoning_effort="none")
     llm_classifier: LLMProfile = LLMProfile(temperature=0.0, max_tokens=500)
     llm_classifier_decomposer: LLMProfile = LLMProfile(
         model="gpt-6-luna", temperature=0.0, max_tokens=600, reasoning_effort="none"
     )
-    llm_rewriter: LLMProfile = LLMProfile(model="gpt-5-mini", temperature=0.0, reasoning_effort="low")
+    llm_rewriter: LLMProfile = LLMProfile(model="gpt-6-luna", temperature=0.0, reasoning_effort="low")
     llm_hyde: LLMProfile = LLMProfile(temperature=0.7, max_tokens=500)
     llm_rephraser: LLMProfile = LLMProfile(
-        temperature=0.5
+        temperature=0.5, reasoning_effort="none"
     )  # this will possibly need tweaking to balance between not enough and too much creativity
     llm_answer_judge: LLMProfile = LLMProfile(temperature=0.0)
     llm_ingestor_classify: LLMProfile = LLMProfile(temperature=0.0, max_tokens=200)
@@ -181,39 +183,6 @@ def _should_use_bedrock_converse(model_id: str) -> tuple[str | None, bool]:
     return provider, provider not in _LEGACY_BEDROCK_CHAT_SUPPORTED_PROVIDERS
 
 
-_OPENAI_REASONING_MODEL_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
-# for reasoning models with no effort set; the API default (medium) is slow and can use up a small max_tokens
-DEFAULT_OPENAI_REASONING_EFFORT = "low"
-
-
-def is_openai_reasoning_model(model_name: str) -> bool:
-    """Whether the model takes reasoning_effort and max_completion_tokens and rejects a non-default temperature."""
-    model = model_name.lower()
-    # gpt-5-chat takes the classic parameters
-    return model.startswith(_OPENAI_REASONING_MODEL_PREFIXES) and "chat" not in model
-
-
-def resolved_openai_reasoning_effort(llm_profile: LLMProfile, llm_config: LLMConfig) -> str | None:
-    """reasoning_effort for the profile's OpenAI model, or None for models that reject it."""
-    if not is_openai_reasoning_model(llm_profile.model or llm_config.openai_model):
-        return None
-    if llm_profile.reasoning_effort is not None:
-        return llm_profile.reasoning_effort
-    return llm_config.openai_reasoning_effort or DEFAULT_OPENAI_REASONING_EFFORT
-
-
-def openai_sampling_params(llm_profile: LLMProfile, llm_config: LLMConfig) -> dict[str, str | float]:
-    """The reasoning_effort and temperature to send to OpenAI for this profile."""
-    params: dict[str, str | float] = {}
-    reasoning_effort = resolved_openai_reasoning_effort(llm_profile, llm_config)
-    if reasoning_effort is not None:
-        params["reasoning_effort"] = reasoning_effort
-    if reasoning_effort in (None, "none"):
-        # reasoning models accept only the default temperature
-        params["temperature"] = llm_profile.temperature if llm_profile.temperature is not None else 0.0
-    return params
-
-
 def resolved_model_name(llm_profile: LLMProfile, llm_config: LLMConfig) -> str:
     """The model id create_chat_model would use for this profile."""
     if resolve_provider(llm_profile, llm_config) == "BEDROCK":
@@ -221,10 +190,170 @@ def resolved_model_name(llm_profile: LLMProfile, llm_config: LLMConfig) -> str:
     return llm_profile.model or llm_config.openai_model
 
 
+@dataclass(frozen=True, kw_only=True)
+class Reasoning:
+    """How a reasoning model reasons.
+
+    ``default_effort`` is what the model runs at when no effort is configured. Effort is only sent to OpenAI, so for
+    other providers it must be the effort the model uses when sent none. ``off_effort`` is the effort value that turns
+    reasoning off, or None when the model always reasons. ``takes_temperature`` says whether the provider accepts a
+    temperature while the model reasons; it is required because providers differ (OpenAI rejects one).
+    """
+
+    default_effort: str
+    off_effort: str | None = None
+    takes_temperature: bool
+
+
+# supported models by id without the Bedrock region prefix (None: no reasoning), a missing one is warned about at start
+KNOWN_MODELS: dict[str, Reasoning | None] = {
+    # low because the API default (medium) is slow and can use up a small max_tokens
+    "gpt-6-luna": Reasoning(default_effort="low", off_effort="none", takes_temperature=False),
+    "gpt-5-mini": Reasoning(default_effort="low", takes_temperature=False),
+    "gpt-4o": None,
+    "gpt-4o-mini": None,
+    "amazon.nova-micro-v1:0": None,
+    "amazon.nova-lite-v1:0": None,
+}
+
+# reasoning tokens count against the completion limit, so profiles running with reasoning get this on top
+REASONING_TOKEN_RESERVE = 1024
+
+
+def _model_key(model_id: str) -> str:
+    model = model_id.strip().lower()
+    region, _, rest = model.partition(".")
+    return rest if rest and region in _BEDROCK_REGION_PREFIXES else model
+
+
+def is_known_model(model_id: str) -> bool:
+    return _model_key(model_id) in KNOWN_MODELS
+
+
+def model_reasoning(model_id: str) -> Reasoning | None:
+    """How the model reasons, or None for a model without reasoning (or one missing from KNOWN_MODELS)."""
+    return KNOWN_MODELS.get(_model_key(model_id))
+
+
+def resolved_reasoning_effort(llm_profile: LLMProfile, llm_config: LLMConfig) -> str | None:
+    """The effort the profile's model reasons at, or None for a model without reasoning."""
+    reasoning = model_reasoning(resolved_model_name(llm_profile, llm_config))
+    if reasoning is None:
+        return None
+    if resolve_provider(llm_profile, llm_config) != "OPENAI":
+        return reasoning.default_effort
+    if llm_profile.reasoning_effort is not None:
+        return llm_profile.reasoning_effort
+    return llm_config.openai_reasoning_effort or reasoning.default_effort
+
+
+def reasoning_enabled(llm_profile: LLMProfile, llm_config: LLMConfig) -> bool:
+    reasoning = model_reasoning(resolved_model_name(llm_profile, llm_config))
+    if reasoning is None:
+        return False
+    return resolved_reasoning_effort(llm_profile, llm_config) != reasoning.off_effort
+
+
+def sampling_temperature(llm_profile: LLMProfile, llm_config: LLMConfig) -> float | None:
+    """The temperature to send, or None while the model reasons and its provider rejects a temperature then."""
+    reasoning = model_reasoning(resolved_model_name(llm_profile, llm_config))
+    if reasoning is not None and not reasoning.takes_temperature and reasoning_enabled(llm_profile, llm_config):
+        return None
+    return llm_profile.temperature if llm_profile.temperature is not None else 0.0
+
+
+def reasoning_token_reserve(llm_profile: LLMProfile) -> int:
+    if llm_profile.reasoning_token_reserve is not None:
+        return llm_profile.reasoning_token_reserve
+    return REASONING_TOKEN_RESERVE
+
+
+def completion_token_limit(llm_profile: LLMProfile, llm_config: LLMConfig) -> int:
+    """The profile's output budget, plus the reasoning reserve while its model reasons."""
+    output_budget = llm_profile.max_tokens or llm_config.max_tokens
+    if not reasoning_enabled(llm_profile, llm_config):
+        return output_budget
+    return output_budget + reasoning_token_reserve(llm_profile)
+
+
+def openai_sampling_params(llm_profile: LLMProfile, llm_config: LLMConfig) -> dict[str, str | float]:
+    """The reasoning_effort and temperature to send to OpenAI for this profile."""
+    params: dict[str, str | float] = {}
+    reasoning_effort = resolved_reasoning_effort(llm_profile, llm_config)
+    if reasoning_effort is not None:
+        params["reasoning_effort"] = reasoning_effort
+    temperature = sampling_temperature(llm_profile, llm_config)
+    if temperature is not None:
+        params["temperature"] = temperature
+    return params
+
+
+def openai_request_params(llm_profile: LLMProfile, llm_config: LLMConfig) -> dict[str, str | float | int]:
+    """reasoning_effort, temperature and the completion-token limit to send to OpenAI for this profile."""
+    params: dict[str, str | float | int] = dict(openai_sampling_params(llm_profile, llm_config))
+    params["max_tokens"] = completion_token_limit(llm_profile, llm_config)
+    return params
+
+
+def bedrock_fallback_profile(llm_profile: LLMProfile, llm_config: LLMConfig) -> LLMProfile:
+    """The profile as the Bedrock fallback runs it: same task settings, on bedrock_model."""
+    return llm_profile.model_copy(update={"provider": "BEDROCK", "model": llm_config.bedrock_model})
+
+
+def _llm_profiles(llm_config: LLMConfig) -> list[tuple[str, LLMProfile]]:
+    return [
+        (name, getattr(llm_config, name))
+        for name, field in type(llm_config).model_fields.items()
+        if field.annotation is LLMProfile
+    ]
+
+
+def ignored_temperatures(llm_config: LLMConfig) -> list[tuple[str, float, bool]]:
+    """(profile, temperature, set explicitly) for each profile whose configured temperature is not sent.
+
+    "Set explicitly" means an env variable or a hub's S3 file set the profile, rather than the code default.
+    """
+    return [
+        (name, profile.temperature, name in llm_config.model_fields_set)
+        for name, profile in _llm_profiles(llm_config)
+        if profile.temperature is not None and sampling_temperature(profile, llm_config) is None
+    ]
+
+
+def unknown_models(llm_config: LLMConfig) -> dict[str, list[str]]:
+    """Configured model ids missing from KNOWN_MODELS, each with the profiles that use it."""
+    unknown: dict[str, list[str]] = {}
+    for name, profile in _llm_profiles(llm_config):
+        model = resolved_model_name(profile, llm_config)
+        if not is_known_model(model):
+            unknown.setdefault(model, []).append(name)
+    if llm_config.llm_bedrock_fallback and not is_known_model(llm_config.bedrock_model):
+        unknown.setdefault(llm_config.bedrock_model, []).append("bedrock fallback")
+    return unknown
+
+
+def log_llm_profile_report(llm_config: LLMConfig) -> None:
+    """Log models missing from KNOWN_MODELS, and the profiles whose temperature is dropped while their model reasons."""
+    for model, users in unknown_models(llm_config).items():
+        logger.warning(
+            "Model {} is not in KNOWN_MODELS, so it runs as a model without reasoning; used by: {}",
+            model,
+            ", ".join(users),
+        )
+    ignored = ignored_temperatures(llm_config)
+    message = "Temperature not sent while the model reasons (KNOWN_MODELS takes_temperature); ignored for: {}"
+    explicit = [f"{name}={temperature}" for name, temperature, is_explicit in ignored if is_explicit]
+    defaults = [f"{name}={temperature}" for name, temperature, is_explicit in ignored if not is_explicit]
+    if explicit:
+        logger.warning(message, ", ".join(explicit))
+    if defaults:
+        logger.info(message + " (code defaults)", ", ".join(defaults))
+
+
 def create_bedrock_chat_model(
     model_id: str,
     *,
-    temperature: float,
+    temperature: float | None,
     max_tokens: int,
     timeout_seconds: float,
     max_retries: int | None = None,
@@ -240,10 +369,7 @@ def create_bedrock_chat_model(
         client=get_bedrock_client(read_timeout_seconds=timeout_seconds, max_retries=max_retries),
         model_id=model_id,
         beta_use_converse_api=use_converse,
-        model_kwargs={
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        },
+        model_kwargs={"max_tokens": max_tokens} | ({} if temperature is None else {"temperature": temperature}),
         callbacks=[_llm_logging_handler],
     )
 
@@ -260,14 +386,11 @@ def create_chat_model(
     provider = resolve_provider(llm_profile, default)
     timeout = timeout_seconds if timeout_seconds is not None else default.llm_timeout_seconds
 
-    temperature = llm_profile.temperature if llm_profile.temperature is not None else 0.0
-    max_tokens = llm_profile.max_tokens or default.max_tokens
-
     if provider == "BEDROCK":
         return create_bedrock_chat_model(
             llm_profile.model or default.bedrock_model,
-            temperature=temperature,
-            max_tokens=max_tokens,
+            temperature=sampling_temperature(llm_profile, default),
+            max_tokens=completion_token_limit(llm_profile, default),
             timeout_seconds=timeout,
             max_retries=max_retries,
         )
@@ -277,10 +400,9 @@ def create_chat_model(
 
     openai_kwargs: dict[str, str | float | int] = {
         "model": model_name,
-        "max_tokens": max_tokens,
         "timeout": timeout,
         # langchain only strips temperature for gpt-5 and o-series names, so gpt-6 needs it decided here
-        **openai_sampling_params(llm_profile, default),
+        **openai_request_params(llm_profile, default),
     }
     if max_retries is not None:
         openai_kwargs["max_retries"] = max_retries
@@ -290,10 +412,11 @@ def create_chat_model(
 
     if not (bedrock_fallback and default.llm_bedrock_fallback):
         return chat_model
+    fallback_profile = bedrock_fallback_profile(llm_profile, default)
     fallback = create_bedrock_chat_model(
         default.bedrock_model,
-        temperature=temperature,
-        max_tokens=max_tokens,
+        temperature=sampling_temperature(fallback_profile, default),
+        max_tokens=completion_token_limit(fallback_profile, default),
         timeout_seconds=timeout,
         max_retries=max_retries,
     ).with_listeners(

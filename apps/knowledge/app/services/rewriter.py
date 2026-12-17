@@ -411,7 +411,7 @@ History contains an earlier exchange; message: "こんにちは"
         output_format = strict_format_instructions(parser)
 
         # notes are possibly untrusted user text, walled-off in tags
-        chat_dict = chat.model_dump(exclude={"conversation_context", "hub_tuning"})
+        chat_dict = chat.model_dump(exclude={"conversation_context", "hub_tuning", "live_lookups"})
         history = chat.history or []
         # use last 3 turns for better context (helps when most recent turn is off-topic)
         recent_turns = history[-3:]

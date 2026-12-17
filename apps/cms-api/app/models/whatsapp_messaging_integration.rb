@@ -47,9 +47,7 @@ class WhatsappMessagingIntegration < MessagingIntegration
 
     # Cache so we don't hit WhatsApp Cloud API rate limits
     Rails.cache.fetch("whatsapp_status/#{id}/#{get_credential(:phone_number_id)}", expires_in: 5.minutes) do
-      WhatsappService.new.fetch_phone_number_status(get_credential(:phone_number_id), get_credential(:business_token))
-      # For easier testing, you can comment the line above and uncomment the line below:
-      # {"quality_rating": "GREEN", "status": "CONNECTED", "account_mode": "LIVE"}
+      status_client.fetch_phone_number_status(get_credential(:phone_number_id), get_credential(:business_token))
     rescue WhatsappService::Error => e
       LogService.log(:error, "WhatsappMessagingIntegration", "Failed to fetch WhatsApp status for integration #{id}: #{e.message}")
       nil
@@ -61,7 +59,7 @@ class WhatsappMessagingIntegration < MessagingIntegration
 
     # Cache so we don't hit WhatsApp Cloud API rate limits
     Rails.cache.fetch("whatsapp_business_verification_status/#{id}", expires_in: 5.minutes) do
-      WhatsappService.new.fetch_business_verification_status(get_credential(:waba_id), get_credential(:business_token))
+      status_client.fetch_business_verification_status(get_credential(:waba_id), get_credential(:business_token))
     rescue WhatsappService::Error => e
       LogService.log(:error, "WhatsappMessagingIntegration", "Failed to fetch WhatsApp business verification status for integration #{id}: #{e.message}")
       nil
@@ -73,7 +71,7 @@ class WhatsappMessagingIntegration < MessagingIntegration
 
     # Cache so we don't hit WhatsApp Cloud API rate limits
     Rails.cache.fetch("whatsapp_template_statuses/#{id}", expires_in: 5.minutes) do
-      templates = WhatsappService.new.fetch_message_templates(get_credential(:waba_id), get_credential(:business_token))
+      templates = status_client.fetch_message_templates(get_credential(:waba_id), get_credential(:business_token))
       SUPPORTED_LANGUAGES.keys.flat_map do |language|
         code = self.class.template_language_code(language)
         Hub::TONES.map do |tone|
@@ -89,6 +87,10 @@ class WhatsappMessagingIntegration < MessagingIntegration
   end
 
   private
+
+  def status_client
+    seeded_in_development? ? FakeWhatsappService.new(get_credential(:fake_status)) : WhatsappService.new
+  end
 
   def ensure_whatsapp_esu_state!
     return if get_credential(:esu_state).present?

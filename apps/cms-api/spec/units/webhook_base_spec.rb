@@ -46,19 +46,19 @@ RSpec.describe WebhookServices::BaseService do
 
       # Create mock documents with the same public_url
       document1 = double("Document",
-        title: "First Article",
+        display_title: "First Article",
         content_snippet: "First article snippet",
         public_url: "https://example.com/article",
         active: true)
 
       document2 = double("Document",
-        title: "Second Article (duplicate URL)",
+        display_title: "Second Article (duplicate URL)",
         content_snippet: "Second article snippet",
         public_url: "https://example.com/article", # Same URL as document1
         active: true)
 
       document3 = double("Document",
-        title: "Third Article",
+        display_title: "Third Article",
         content_snippet: "Third article snippet",
         public_url: "https://example.com/different-article",
         active: true)
@@ -105,7 +105,7 @@ RSpec.describe WebhookServices::BaseService do
       allow(i18n_double).to receive(:with_locale).and_yield
 
       document = double("Document",
-        title: "No Content Article",
+        display_title: "No Content Article",
         content_snippet: "",
         public_url: "https://example.com/article",
         active: true)
@@ -126,7 +126,7 @@ RSpec.describe WebhookServices::BaseService do
 
       documents = (1..10).map do |i|
         double("Document",
-          title: "Article #{i}",
+          display_title: "Article #{i}",
           content_snippet: "x" * 500,
           public_url: "https://example.com/article-#{i}",
           active: true)
@@ -172,13 +172,13 @@ RSpec.describe WebhookServices::BaseService do
 
       # Create mock documents
       public_document = double("Document",
-        title: "Public Article",
+        display_title: "Public Article",
         content_snippet: "Public article snippet",
         public_url: "https://example.com/public",
         active: true)
 
       private_document = double("Document",
-        title: "Private Document",
+        display_title: "Private Document",
         public_url: nil,
         active: true)
 
@@ -213,7 +213,7 @@ RSpec.describe WebhookServices::BaseService do
       allow(i18n_double).to receive(:t).with(:message_sources_more, count: anything) { |_key, count:| "And #{count} more." }
 
       documents = (1..60).map do |i|
-        double("Document", title: "Article #{i}", content_snippet: "", public_url: "https://example.com/#{i}/".ljust(100, "a"))
+        double("Document", display_title: "Article #{i}", content_snippet: "", public_url: "https://example.com/#{i}/".ljust(100, "a"))
       end
       mdsis = documents.map { |document| double("MessageDataSourceItem", is_public_source_document?: true, item: document) }
       message = double("Message", conversation: double("Conversation", language: "en"))
@@ -237,7 +237,7 @@ RSpec.describe WebhookServices::BaseService do
       allow(i18n_double).to receive(:t).with(:message_sources_more, count: anything) { |_key, count:| "And #{count} more." }
 
       documents = (1..5).map do |i|
-        double("Document", title: "Article #{i}", content_snippet: "Snippet #{i}", public_url: "https://example.com/article-#{i}")
+        double("Document", display_title: "Article #{i}", content_snippet: "Snippet #{i}", public_url: "https://example.com/article-#{i}")
       end
       mdsis = documents.map { |document| double("MessageDataSourceItem", is_public_source_document?: true, item: document) }
       message = double("Message", conversation: double("Conversation", language: "en"))
@@ -255,7 +255,7 @@ RSpec.describe WebhookServices::BaseService do
       stub_const("Message::NOTIFICATION_TITLE_MAX_LENGTH", 20)
       allow(i18n_double).to receive(:with_locale).and_yield
 
-      document = double("Document", title: "A very long article title that goes on", content_snippet: "", public_url: "https://example.com/article")
+      document = double("Document", display_title: "A very long article title that goes on", content_snippet: "", public_url: "https://example.com/article")
       mdsi = double("MessageDataSourceItem", is_public_source_document?: true, item: document)
       message = double("Message")
       allow(message).to receive(:message_data_source_items).and_return([mdsi])

@@ -80,7 +80,6 @@
   overflow-wrap: anywhere;
 }
 
-/* The action wraps below the value, rather than squeezing it, when a translation makes it too long to sit beside it */
 .valueRow {
   align-items: center;
   display: flex;

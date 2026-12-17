@@ -1,0 +1,13 @@
+name: Kestrel Valley Community Radio
+organization: Kestrel Valley Community Radio
+# A Hub attribute, not a column: stops the background preload job, which would run after the plan is canceled
+skip_data_preload: true
+# Not a column: the seeds add the preloaded document themselves, while the hub is still paying
+preload_inline: true
+plan: free
+# Not columns: signed up this many days ago, converted to paid_plan when the trial ended, then canceled back to free
+# canceled_days_ago, which starts the fresh trial a canceled hub gets. Its sources are fetched while the hub pays.
+created_days_ago: 420
+paid_plan: standard
+canceled_days_ago: 38
+welcome_message: Hi, I'm the Kestrel Valley Community Radio assistant. Ask me a question and I'll answer from the station's own sources.

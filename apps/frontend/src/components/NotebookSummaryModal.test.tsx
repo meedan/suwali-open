@@ -47,6 +47,8 @@ const withoutSummary = {
   ai_summary_update_requested_at: null,
 };
 
+const staleWarning = 'Someone unpublished a notebook included in this one. This summary may still mention it until you regenerate it.';
+
 const renderModal = () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -102,6 +104,28 @@ describe('NotebookSummaryModal', () => {
     expect(screen.getByText(
       'Summary regeneration unavailable: one or more items in this notebook can’t be summarized. This summary may be out of date.',
     )).toBeInTheDocument();
+  });
+
+  it('warns that the summary may mention a notebook that was unpublished since', async () => {
+    vi.mocked(NotebooksService.fetchNotebookSummary).mockResolvedValue({ ...notebook, summary_stale: true } as unknown as Notebook);
+
+    renderModal();
+
+    expect(await screen.findByText(staleWarning)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Regenerate notebook AI summary' })).toBeEnabled();
+  });
+
+  it('does not warn about an unpublished notebook while the summary is being regenerated', async () => {
+    vi.mocked(NotebooksService.fetchNotebookSummary).mockResolvedValue({
+      ...notebook,
+      summary_stale: true,
+      ai_summary_update_requested_at: '2026-01-03T03:04:05Z',
+    } as unknown as Notebook);
+
+    renderModal();
+
+    await screen.findByTestId('markdown-editor');
+    expect(screen.queryByText(staleWarning)).not.toBeInTheDocument();
   });
 
   it('shows the new summary after it is regenerated', async () => {

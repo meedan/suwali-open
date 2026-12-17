@@ -50,20 +50,45 @@ Messaging integrations like Telegram, WhatsApp and SMS call the CMS API from the
 2. Set `CMS_API_EXTERNAL_URL` to the tunnel's URL in `.env`, then recreate the container. Stop the stack and start it again. `make restart` does not reload `.env`.
 
 ### 6. Seeding data
-We have a seeds script that creates minimal data:
-- Three Hubs
-  - One Hub
-    - with only one user
-  - Two Hubs
-    - Users: multiple
-    - Trusted external users: two
-    - Sources: varying, with limited imported documents/articles
-    - Notebooks: two
-    - Notes: varying
-    - Internal Message: one, incoming
-    - Messaging Integration: one, non-functional
+The seeds are there to help development; they aren't meant as an accurate demo. Creating everything through the
+Knowledge Service proved too slow, and its answers vary from run to run, so the seeds create only data that doesn't
+depend on it: organizations, hubs, members, sources and notes. End-user conversations and the bot's answers in them
+come from a masked snapshot of real conversations instead (see "Adding end-user conversations" below); the few
+answers seeded directly are short fixed text about the preloaded FAQ. Documents aren't committed either: each source
+fetches them from its live feed or site when the seeds create it, and every 30 minutes after that while it's active,
+so seeding needs network access. That keeps the repository free of bulk content.
 
-**If you want more information on each hub's data, you can look at their yaml files in [db/seeds/data](db/seeds/data)**
+`rails db:seed` creates a hub for each directory in [db/seeds/data](db/seeds/data) that has a `hub.yml`, from
+one YAML file per entity, and prints every seeded login. Every password is `xyz123@@`. To add a hub, add a
+directory with at least `organization.yml`, `hub.yml` and `users.yml`; no code change is needed.
+
+| Directory | Admin login | Plan | What it covers |
+| --- | --- | --- | --- |
+| `vazio_hub` | `francis@example.org` | free, in trial | Empty state: one admin and only the document every new hub gets |
+| `expired_trial_hub` | `expired-trial-admin@example.org` | free, trial ended 7 days ago | Expired trial: creating content is blocked. Shows what members left behind during the trial: the preloaded FAQ, a question each answered from it, notebooks and notes, but no messaging channel. Editor: `expired-trial-editor@example.org` |
+| `struggling_cso_hub` | `struggling-cso-admin@example.org` | subsidized | Trouble getting started: a feed source that never syncs (its address can't resolve) beside the preloaded FAQ, a WhatsApp number stuck in setup (display name and a template rejected, business verification and templates in review), an invitation never accepted and one expired. Editor: `struggling-cso-editor@example.org` |
+| `canceled_hub` | `canceled-admin@example.org` | free, canceled from standard 38 days ago | Churned while still around: signed up 420 days ago, paid for standard from the end of its trial, then canceled, which started a fresh trial that has since ended. Creating content is blocked, and what it left behind stays: product blog posts from a paused feed source, the preloaded FAQ, questions answered over the paid months, notebooks and notes, and both plan changes in the platform admin's activity timeline. Editor: `canceled-editor@example.org` |
+| `deleted_hub` | None; deleted | free when deleted, canceled from standard | Churned and gone: signed up 300 days ago, paid for standard, canceled, and was deleted once the fresh trial it got had lapsed past the grace period. It exists only in the audit log, so it shows on the platform admin's Churned hubs page and in its deleted-hub details, with the plan changes, a feed source and its members in the activity timeline. Its admin was deleted with it; its editor, `struggling-cso-editor@example.org`, keeps their account through `struggling_cso_hub` |
+| None | `nohub@example.org` | None | A user with no hub, for the hub welcome onboarding |
+
+Each reseed moves `expired_trial_hub`'s trial end back to 7 days ago, and its conversations, notebooks and notes with
+it. Seeding it downloads the preloaded FAQ from `PRELOADED_PDF_DOCUMENT_URL`; without it, the hub seeds with no
+document and uncited answers. The daily trial-deletion job deletes a hub 30 days after its trial ends, so if you don't reseed for a few
+weeks the hub disappears until you do.
+`canceled_hub` moves the same way: its post-cancel trial always ended 8 days ago. Its feed is fetched only on the run
+that creates the hub, while it is still paying; later runs keep those posts.
+`deleted_hub` is seeded after the other hubs and deleted on the run that creates it, so its deletion is dated that
+day; later runs skip it while the audit log has its deletion. Deleting any seeded hub to reseed it leaves the same
+record, so the old copy also shows on the Churned hubs page.
+
+#### Fake messaging integrations
+Seeded integrations have fake credentials, so nothing they send is delivered. The seeds insert them without
+callbacks, so no webhook is registered, no number is provisioned and no Signal account is linked. Each carries a
+`seeded: true` credential, and in development its provider status reads are faked: WhatsApp shows a connected,
+verified number with approved templates, and SMS an approved registration. A WhatsApp integration can pick
+another scenario with a `fake_status` credential, such as `setup_problems` (see `FakeWhatsappService`). An
+integration you connect yourself has no such credential, so a real one still shows its real statuses alongside the
+seed data.
 
 #### Populating everything at once
 After `rake db:seed`, `rake populate_hubs` runs the three steps below in order. Each also runs on its own — see `lib/tasks/populate_hubs.rake`.

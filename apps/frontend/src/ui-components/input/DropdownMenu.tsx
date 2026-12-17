@@ -56,8 +56,11 @@ export const DropdownMenuContent = React.forwardRef<React.ElementRef<typeof Drop
 );
 
 type DropdownMenuItemProps = {
+  /** Makes the child the menu item, so it takes the keyboard focus; handle selection with onSelect */
+  asChild?: boolean;
   children?: React.ReactNode;
   className?: string;
+  onSelect?: (event: Event) => void;
 };
 
 export const DropdownMenuItem = React.forwardRef<React.ElementRef<typeof DropdownMenuPrimitive.Item>, DropdownMenuItemProps>(({

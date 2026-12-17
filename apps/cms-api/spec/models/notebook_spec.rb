@@ -324,6 +324,94 @@ RSpec.describe Notebook, type: :model do
     end
   end
 
+  describe "#summary_stale?" do
+    def summarized_parent(nested, user: create(:user))
+      parent = create(:notebook, hub: nested.hub, user: user)
+      create(:notebook_item, notebook: parent, item: nested)
+      parent.update_columns(summary: nil, ai_summary: "Summary", ai_summary_updated_at: 1.minute.ago)
+      parent
+    end
+
+    it "is true once another user's nested notebook is unpublished after the summary" do
+      nested = create(:notebook, published: true)
+      parent = summarized_parent(nested)
+
+      nested.unpublish
+
+      expect(parent).to be_summary_stale
+    end
+
+    it "is false once the summary is regenerated" do
+      nested = create(:notebook, published: true)
+      parent = summarized_parent(nested)
+      nested.unpublish
+
+      parent.update_columns(ai_summary_updated_at: 1.minute.from_now)
+
+      expect(parent).not_to be_summary_stale
+    end
+
+    it "stays false when the hidden notebook is edited after the summary is regenerated" do
+      nested = create(:notebook, published: true)
+      parent = summarized_parent(nested)
+      nested.unpublish
+      parent.update_columns(ai_summary_updated_at: Time.current)
+
+      travel(1.minute) { nested.update!(name: "Edited") }
+
+      expect(parent).not_to be_summary_stale
+    end
+
+    it "is false when the owner's own nested notebook is unpublished" do
+      nested = create(:notebook, published: true)
+      parent = summarized_parent(nested, user: nested.user)
+
+      nested.unpublish
+
+      expect(parent).not_to be_summary_stale
+    end
+
+    it "is true when a user-authored summary predates the unpublish" do
+      nested = create(:notebook, published: true)
+      parent = summarized_parent(nested)
+      parent.update_columns(ai_summary: nil, ai_summary_updated_at: nil, summary: "Written", summary_updated_at: 1.minute.ago)
+
+      nested.unpublish
+
+      expect(parent).to be_summary_stale
+    end
+
+    it "is false once the user-authored summary is edited after the unpublish" do
+      nested = create(:notebook, published: true)
+      parent = summarized_parent(nested)
+      nested.unpublish
+
+      parent.update_columns(summary: "Rewritten", summary_updated_at: 1.minute.from_now)
+
+      expect(parent).not_to be_summary_stale
+    end
+
+    it "is true when the summary was copied from an AI summary that predates the unpublish" do
+      nested = create(:notebook, published: true)
+      parent = summarized_parent(nested)
+      nested.unpublish
+
+      parent.update_columns(summary: parent.ai_summary, summary_updated_at: 1.minute.from_now)
+
+      expect(parent).to be_summary_stale
+    end
+
+    it "is false without a summary" do
+      nested = create(:notebook, published: true)
+      parent = summarized_parent(nested)
+      parent.update_columns(ai_summary: nil, ai_summary_updated_at: nil)
+
+      nested.unpublish
+
+      expect(parent).not_to be_summary_stale
+    end
+  end
+
   describe "trial restrictions" do
     it "allows creating notebook on premium hub" do
       hub = create(:hub, plan: :enterprise)
@@ -389,6 +477,65 @@ RSpec.describe Notebook, type: :model do
 
       expect(hub.notebooks.ordered_by_last_editor_name("asc")).to eq([amy, bea, zed, unedited])
       expect(hub.notebooks.ordered_by_last_editor_name("desc")).to eq([zed, bea, amy, unedited])
+    end
+  end
+
+  describe ".readable_by" do
+    let(:hub) { create(:hub) }
+    let(:viewer) { create(:hub_membership, hub: hub).user }
+    let(:colleague) { create(:hub_membership, hub: hub).user }
+
+    it "includes the viewer's own unpublished notebooks" do
+      own = create(:notebook, hub: hub, user: viewer)
+
+      expect(Notebook.readable_by(viewer)).to include(own)
+    end
+
+    it "includes published notebooks of hub members" do
+      published = create(:notebook, hub: hub, user: colleague, published: true)
+
+      expect(Notebook.readable_by(viewer)).to include(published)
+    end
+
+    it "excludes unpublished notebooks of other hub members" do
+      private_notebook = create(:notebook, hub: hub, user: colleague)
+
+      expect(Notebook.readable_by(viewer)).not_to include(private_notebook)
+    end
+
+    it "excludes published notebooks of users who are not hub members" do
+      non_member_notebook = create(:notebook, hub: hub, user: create(:user), published: true)
+
+      expect(Notebook.readable_by(viewer)).not_to include(non_member_notebook)
+    end
+
+    it "excludes published notebooks in hubs the viewer doesn't belong to" do
+      other_membership = create(:hub_membership)
+      other_hub_notebook = create(:notebook, hub: other_membership.hub, user: other_membership.user, published: true)
+
+      expect(Notebook.readable_by(viewer)).not_to include(other_hub_notebook)
+    end
+
+    it "excludes the viewer's own notebooks in hubs where their membership is not approved" do
+      unapproved_viewer = create(:hub_membership, :unapproved, hub: hub).user
+      own = create(:notebook, hub: hub, user: unapproved_viewer)
+
+      expect(Notebook.readable_by(unapproved_viewer)).not_to include(own)
+    end
+
+    it "includes unpublished notebooks of others for super admins" do
+      super_admin = create(:user, email: "admin@meedan.com")
+      private_notebook = create(:notebook, hub: hub, user: colleague)
+
+      expect(Notebook.readable_by(super_admin)).to include(private_notebook)
+    end
+
+    it "keeps a hub's scoping when chained onto its notebooks" do
+      own = create(:notebook, hub: hub, user: viewer)
+      own_in_other_hub = create(:notebook, hub: create(:hub_membership, user: viewer).hub, user: viewer)
+
+      expect(hub.notebooks.readable_by(viewer)).to include(own)
+      expect(hub.notebooks.readable_by(viewer)).not_to include(own_in_other_hub)
     end
   end
 end

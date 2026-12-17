@@ -1280,8 +1280,18 @@ describe "Hubs API" do
         run_test! do |response|
           expect(response.parsed_body).to eq("answer" => "An answer.")
           expect(KnowledgeService).to have_received(:chat_preview)
-            .with(hub.id, "What happened today?", anything, hash_including("recency_first" => true, "answer_length" => "short"))
+            .with(hub.id, "What happened today?", anything, hash_including("recency_first" => true, "answer_length" => "short"), nil)
           expect(hub.reload.tuning).to eq("recency_first" => true)
+        end
+
+        context "with the live lookups flag" do
+          let!(:hub) { create(:hub, users: [user], tuning: {"recency_first" => true}, allowed_features: {"LIVE_LOOKUPS" => true}) }
+          let!(:lookup) { create(:live_lookup, hub: hub) }
+
+          run_test! do
+            expect(KnowledgeService).to have_received(:chat_preview)
+              .with(hub.id, "What happened today?", anything, anything, [lookup.for_knowledge_service])
+          end
         end
       end
 

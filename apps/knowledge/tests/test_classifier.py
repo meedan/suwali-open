@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.models.chat import ContextNote
+from app.models.live_lookup import LiveLookupConfig
 from app.services.router.classifier import (
     _INTENT_ROUTING_FIELDS,
     LLMClassificationOutput,
@@ -12,6 +13,7 @@ from app.services.router.classifier import (
     election_steps,
     is_degenerate_llm_classification,
 )
+from app.services.router.live_lookup_classification import live_lookup_steps
 from app.services.router.models import (
     ClassificationResult,
     KnowledgeSource,
@@ -27,7 +29,8 @@ from app.services.router.prompts import LOCATION_ONLY_REPLY, USER_LOCATION_DEPEN
 
 @pytest.fixture
 def classifier() -> QueryClassifier:
-    with patch("app.services.router.classifier.current_settings"):
+    with patch("app.services.router.classifier.current_settings") as current_settings:
+        current_settings.return_value.live_lookups = []
         return QueryClassifier()
 
 
@@ -1472,3 +1475,83 @@ class TestVoteRecommendationClassification:
         description = LLMClassificationOutput.model_fields["needs_user_location"].description or ""
         assert "Also false when the query names its own subject" in description
         assert "State Question 847" in description
+
+
+def _polling_station_lookup() -> LiveLookupConfig:
+    return LiveLookupConfig(
+        name="india_polling_station",
+        description="Finds where a voter votes in India, given their EPIC voter ID number.",
+        source_label="Election Commission of India records, via Verifik",
+        request={"url": "https://api.example.com/voters/{voter_id}"},
+        inputs=[{"name": "voter_id", "description": "EPIC number", "format": "[A-Z0-9]{10}", "ask": "Your EPIC?"}],
+        response={"passage": "Polling station: {buildingName}"},
+    )
+
+
+class TestLiveLookupSelection:
+    def test_the_prompt_step_lists_the_hub_lookups_and_is_empty_without_them(self) -> None:
+        assert live_lookup_steps([]) == ""
+        step = live_lookup_steps([_polling_station_lookup()])
+        assert "- india_polling_station: Finds where a voter votes in India" in step
+
+    def test_a_known_lookup_is_kept_on_a_question(self) -> None:
+        output = LLMClassificationOutput(
+            sources=["internal_kb"], confidences=[0.9], live_lookup="india_polling_station"
+        )
+
+        result = QueryClassifier.build_result_from_llm(
+            "Where do I vote?", output, live_lookups=[_polling_station_lookup()]
+        )
+
+        assert result.intent == QueryIntent.QUESTION
+        assert result.live_lookup == "india_polling_station"
+
+    @pytest.mark.parametrize(
+        "output",
+        [
+            # a name the hub does not have
+            LLMClassificationOutput(sources=["internal_kb"], confidences=[0.9], live_lookup="other"),
+            # refused before routing
+            LLMClassificationOutput(is_vote_recommendation=True, live_lookup="india_polling_station"),
+            LLMClassificationOutput(election_question_kind="vote_outcome", live_lookup="india_polling_station"),
+            # not a plain question
+            LLMClassificationOutput(
+                is_synthesis=True, synthesis_time_window_days=7, live_lookup="india_polling_station"
+            ),
+            LLMClassificationOutput(is_question=False, live_lookup="india_polling_station"),
+        ],
+        ids=["unknown name", "vote recommendation", "vote outcome", "synthesis", "non-question"],
+    )
+    def test_the_lookup_is_dropped(self, output: LLMClassificationOutput) -> None:
+        result = QueryClassifier.build_result_from_llm(
+            "Where do I vote?", output, election_guardrails=True, live_lookups=[_polling_station_lookup()]
+        )
+
+        assert result.live_lookup is None
+
+    async def test_a_heuristic_question_goes_to_the_llm_on_a_hub_with_lookups(
+        self, classifier: QueryClassifier, context: QueryContext
+    ) -> None:
+        llm_result = ClassificationResult(routes=[], used_llm=True, live_lookup="india_polling_station")
+        with (
+            patch.object(classifier.settings, "live_lookups", [_polling_station_lookup()]),
+            patch.object(classifier, "_classify_with_llm", new=AsyncMock(return_value=llm_result)) as mock_llm,
+            patch.object(classifier, "_extract_person_names", new=AsyncMock(return_value=[])),
+        ):
+            result = await classifier.classify("Where is my polling station?", context, use_llm_fallback=False)
+
+        mock_llm.assert_awaited_once()
+        assert result.live_lookup == "india_polling_station"
+
+    async def test_a_non_question_stays_cheap_on_a_hub_with_lookups(
+        self, classifier: QueryClassifier, context: QueryContext
+    ) -> None:
+        with (
+            patch.object(classifier.settings, "live_lookups", [_polling_station_lookup()]),
+            patch.object(classifier, "_classify_with_llm", new=AsyncMock()) as mock_llm,
+            patch.object(classifier, "_extract_person_names", new=AsyncMock(return_value=[])),
+        ):
+            result = await classifier.classify("hello", context)
+
+        mock_llm.assert_not_awaited()
+        assert result.intent == QueryIntent.NON_QUESTION

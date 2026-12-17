@@ -1,0 +1,7 @@
+# Fetched while the hub pays, so the activity timeline shows a source added, synced and removed with the hub
+- name: Product blog
+  source_type: rss_feed
+  config:
+      limit: 5
+      feed_url: https://www.suwali.io/blog/index.xml
+  active: true

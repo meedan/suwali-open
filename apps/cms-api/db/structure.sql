@@ -1,6 +1,6 @@
-\restrict SFdh9YM9VqLB1XTqb96am9kqQyFXrUteKAxfFgPq6giAGY32ZUVaR7ABf7XWZU2
+\restrict sIzimghiwhqFfBOB80xIjR1afj1PpQFLQfEbzKEg3i5cWw3uCCoJb7iZng8BhIe
 
--- Dumped from database version 17.12 (Debian 17.12-1.pgdg12+1)
+-- Dumped from database version 17.12 (Debian 17.12-1.pgdg13+1)
 -- Dumped by pg_dump version 17.12 (Debian 17.12-1.pgdg13+1)
 
 SET statement_timeout = 0;
@@ -345,6 +345,34 @@ CREATE TABLE audit.hubs_log (
 
 ALTER TABLE audit.hubs_log ALTER COLUMN log_id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME audit.hubs_log_log_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: live_lookups_log; Type: TABLE; Schema: audit; Owner: -
+--
+
+CREATE TABLE audit.live_lookups_log (
+    log_id bigint NOT NULL,
+    log_timestamp timestamp with time zone DEFAULT now() NOT NULL,
+    log_user_id bigint,
+    operation text NOT NULL,
+    old_data jsonb,
+    new_data jsonb
+);
+
+
+--
+-- Name: live_lookups_log_log_id_seq; Type: SEQUENCE; Schema: audit; Owner: -
+--
+
+ALTER TABLE audit.live_lookups_log ALTER COLUMN log_id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME audit.live_lookups_log_log_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -1193,6 +1221,45 @@ ALTER SEQUENCE public.jwt_denylist_id_seq OWNED BY public.jwt_denylist.id;
 
 
 --
+-- Name: live_lookups; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.live_lookups (
+    id bigint NOT NULL,
+    hub_id bigint NOT NULL,
+    name character varying NOT NULL,
+    description text NOT NULL,
+    source_label character varying NOT NULL,
+    request jsonb DEFAULT '{}'::jsonb NOT NULL,
+    inputs jsonb DEFAULT '[]'::jsonb NOT NULL,
+    response jsonb DEFAULT '{}'::jsonb NOT NULL,
+    secrets jsonb,
+    enabled boolean DEFAULT true NOT NULL,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+
+--
+-- Name: live_lookups_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.live_lookups_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: live_lookups_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.live_lookups_id_seq OWNED BY public.live_lookups.id;
+
+
+--
 -- Name: message_clusters; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1818,6 +1885,13 @@ ALTER TABLE ONLY public.jwt_denylist ALTER COLUMN id SET DEFAULT nextval('public
 
 
 --
+-- Name: live_lookups id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.live_lookups ALTER COLUMN id SET DEFAULT nextval('public.live_lookups_id_seq'::regclass);
+
+
+--
 -- Name: message_clusters id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -1969,6 +2043,14 @@ ALTER TABLE ONLY audit.hub_memberships_log
 
 ALTER TABLE ONLY audit.hubs_log
     ADD CONSTRAINT hubs_log_pkey PRIMARY KEY (log_id);
+
+
+--
+-- Name: live_lookups_log live_lookups_log_pkey; Type: CONSTRAINT; Schema: audit; Owner: -
+--
+
+ALTER TABLE ONLY audit.live_lookups_log
+    ADD CONSTRAINT live_lookups_log_pkey PRIMARY KEY (log_id);
 
 
 --
@@ -2177,6 +2259,14 @@ ALTER TABLE ONLY public.hubs
 
 ALTER TABLE ONLY public.jwt_denylist
     ADD CONSTRAINT jwt_denylist_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: live_lookups live_lookups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.live_lookups
+    ADD CONSTRAINT live_lookups_pkey PRIMARY KEY (id);
 
 
 --
@@ -2416,6 +2506,13 @@ CREATE INDEX hubs_log_new_id_idx ON audit.hubs_log USING btree (((new_data ->> '
 --
 
 CREATE INDEX hubs_log_timestamp_idx ON audit.hubs_log USING btree (log_timestamp);
+
+
+--
+-- Name: live_lookups_log_timestamp_idx; Type: INDEX; Schema: audit; Owner: -
+--
+
+CREATE INDEX live_lookups_log_timestamp_idx ON audit.live_lookups_log USING btree (log_timestamp);
 
 
 --
@@ -2888,6 +2985,20 @@ CREATE UNIQUE INDEX index_jwt_denylist_on_jti ON public.jwt_denylist USING btree
 
 
 --
+-- Name: index_live_lookups_on_hub_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_live_lookups_on_hub_id ON public.live_lookups USING btree (hub_id);
+
+
+--
+-- Name: index_live_lookups_on_hub_id_and_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_live_lookups_on_hub_id_and_name ON public.live_lookups USING btree (hub_id, name);
+
+
+--
 -- Name: index_message_clusters_on_centroid_embedding; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3231,6 +3342,13 @@ CREATE TRIGGER audit_trigger AFTER INSERT OR DELETE OR UPDATE ON public.hubs FOR
 
 
 --
+-- Name: live_lookups audit_trigger; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_trigger AFTER INSERT OR DELETE OR UPDATE ON public.live_lookups FOR EACH ROW EXECUTE FUNCTION audit.on_change_trigger_func();
+
+
+--
 -- Name: message_reports audit_trigger; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -3565,6 +3683,14 @@ ALTER TABLE ONLY public.notebooks
 
 
 --
+-- Name: live_lookups fk_rails_dd0ef7e303; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.live_lookups
+    ADD CONSTRAINT fk_rails_dd0ef7e303 FOREIGN KEY (hub_id) REFERENCES public.hubs(id);
+
+
+--
 -- Name: hub_invitations fk_rails_df27f438b7; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3600,11 +3726,13 @@ ALTER TABLE ONLY public.topic_subscriptions
 -- PostgreSQL database dump complete
 --
 
-\unrestrict SFdh9YM9VqLB1XTqb96am9kqQyFXrUteKAxfFgPq6giAGY32ZUVaR7ABf7XWZU2
+\unrestrict sIzimghiwhqFfBOB80xIjR1afj1PpQFLQfEbzKEg3i5cWw3uCCoJb7iZng8BhIe
 
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261216190257'),
+('20261210192255'),
 ('20261204191420'),
 ('20261203202200'),
 ('20261201221517'),

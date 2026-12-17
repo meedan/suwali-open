@@ -2,12 +2,15 @@ import logging
 from unittest.mock import MagicMock, call, patch
 from uuid import uuid4
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages.ai import UsageMetadata
+from langchain_core.outputs import ChatGeneration, LLMResult
 
 from app.core.debug_log import TRUNCATE
 from app.core.logging import (
     LLMLoggingHandler,
     OpenAIRetryCauseFilter,
+    log_llm_call,
     publish_chat_duration_details_metrics,
     publish_metric,
 )
@@ -193,6 +196,37 @@ class TestLLMLoggingHandler:
         assert model_name == "gpt-4o-mini"
         assert "hi" in prompt
         assert text == "hello there"
+        assert mock_log_llm_call.call_args.kwargs["usage"] is None
+
+    @patch("app.core.logging.log_llm_call")
+    @patch("app.core.logging.Config")
+    def test_llm_call_log_includes_usage(self, mock_config_class: MagicMock, mock_log_llm_call: MagicMock) -> None:
+        mock_config_class.return_value.enable_llm_logging = True
+        handler = LLMLoggingHandler()
+        run_id = uuid4()
+        usage: UsageMetadata = {
+            "input_tokens": 10,
+            "output_tokens": 300,
+            "total_tokens": 310,
+            "output_token_details": {"reasoning": 250},
+        }
+        message = AIMessage(content="hello", usage_metadata=usage)
+        response = LLMResult(generations=[[ChatGeneration(message=message)]])
+
+        handler.on_chat_model_start(
+            {"kwargs": {"model_name": "gpt-6-luna"}}, [[HumanMessage(content="hi")]], run_id=run_id
+        )
+        handler.on_llm_end(response, run_id=run_id)
+
+        assert mock_log_llm_call.call_args.kwargs["usage"] == usage
+
+    def test_log_llm_call_line_carries_usage(self) -> None:
+        with patch("app.core.logging.logger") as mock_logger:
+            log_llm_call("gpt-6-luna", "p", "r", duration_seconds=1.0, usage={"output_tokens": 5})
+
+        args = mock_logger.bind.return_value.info.call_args.args
+        assert "usage={}" in args[0]
+        assert args[3] == {"output_tokens": 5}
 
     @patch("app.core.logging.logger")
     @patch("app.core.logging.Config")

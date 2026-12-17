@@ -3,7 +3,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PriorityTier } from "@customTypes/priority-tier";
 
 import { fetchContribution } from "@services/ContributionsService";
-import { fetchDocument, updateDocumentPublicUrl, updateDocumentSummary } from "@services/DocumentsService";
+import { fetchDocument, updateDocumentPublicUrl, updateDocumentPublishedAt, updateDocumentSummary } from "@services/DocumentsService";
 import { fetchNotebookSummary } from "@services/NotebooksService";
 import { fetchSource } from "@services/SourcesService";
 
@@ -94,6 +94,12 @@ const DataSourceItemPreviewModal = ({
     queryClient.invalidateQueries({ queryKey: [`/sources/${document?.source_id}/documents`] });
   };
 
+  const handleSavePublishedAt = async (publishedAt: string) => {
+    await updateDocumentPublishedAt(id!, publishedAt);
+    queryClient.invalidateQueries({ queryKey: [`/documents/${id}`] });
+    queryClient.invalidateQueries({ queryKey: [`/sources/${document?.source_id}/documents`] });
+  };
+
   const handleSavePublicUrl = async (publicUrl: string) => {
     const updated = await updateDocumentPublicUrl(id!, publicUrl);
     queryClient.setQueryData([`/documents/${id}`], updated);
@@ -117,6 +123,7 @@ const DataSourceItemPreviewModal = ({
         open={open}
         onOpenChange={onOpenChange}
         onSavePublicUrl={handleSavePublicUrl}
+        onSavePublishedAt={handleSavePublishedAt}
         onSaveSummary={handleSaveSummary}
         onTogglePause={onTogglePause}
         onTogglePriorityTier={makeToggleHandler(document, `/documents/${id}`)}

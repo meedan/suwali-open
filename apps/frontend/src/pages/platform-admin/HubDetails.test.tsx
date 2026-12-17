@@ -71,6 +71,7 @@ const mockHub = {
   last_external_conversation_at: null,
   last_document_added_at: null,
   milestones: { source_added_at: null, second_editor_joined_at: null, messaging_connected_at: null, converted_to_paid_at: null },
+  feature_flags: [],
 };
 
 const pendingResult = { data: undefined, isPending: true, error: null, status: 'pending' } as UseQueryResult<unknown, unknown>;

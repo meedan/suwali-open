@@ -27,6 +27,7 @@ import HubActivityTimeline from './HubActivityTimeline';
 import HubDataSources from './HubDataSources';
 import styles from './HubDetails.module.css';
 import HubEditorsTable from './HubEditorsTable';
+import HubFeatureFlags from './HubFeatureFlags';
 import HubInvitationsTable from './HubInvitationsTable';
 import HubMessaging from './HubMessaging';
 import HubMilestoneProgress from './HubMilestoneProgress';
@@ -321,6 +322,7 @@ const HubDetails = () => {
               hub={hub}
               onEditMessages={() => setEditingLimitField('messages')}
             />
+            <HubFeatureFlags hubId={hub.id} flags={hub.feature_flags} />
           </div>
           <HubEditorsTable
             memberships={memberships}

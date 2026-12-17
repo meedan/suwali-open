@@ -207,6 +207,8 @@ class Message < ApplicationRecord
       entry = {role: role, content: message.body}
       # the knowledge service resumes the question before this refusal once the user answers with a location
       entry[:user_location_missing] = true if role == "assistant" && message.metadata.to_h["user_location_missing"] == true
+      # likewise once the user answers a live lookup's request for a value, such as an id number
+      entry[:live_lookup_input_missing] = true if role == "assistant" && message.metadata.to_h["live_lookup_status"] == "invalid_input"
       entry
     end
   end

@@ -19,7 +19,7 @@ from app.core.constants import (
 )
 from app.core.llm_config import LLMConfig, create_chat_model, current_llm_config
 from app.core.llm_retry import invoke_with_output_retry
-from app.core.output_parsing import strict_format_instructions
+from app.core.output_parsing import repair_garbled_json, strict_format_instructions
 from app.models.temporal import TemporalContext, TemporalType
 from app.services.answer_adequacy_heuristics import (
     claims_prioritized_without_citing_it,
@@ -524,6 +524,7 @@ The Retrieved Context above groups passages under `{PRIORITIZED_PASSAGES_HEADING
                 model=model,
                 parser=parser,
                 component="Answer judge",
+                extra_after_strip=(repair_garbled_json,),
             )
 
             if subject_out is not None:

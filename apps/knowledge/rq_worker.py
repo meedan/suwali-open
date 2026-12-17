@@ -24,6 +24,7 @@ from rq.registry import DeferredJobRegistry, FailedJobRegistry
 
 from app.core.config import dotenv_files
 from app.core.constants import QUEUE_CALLBACK, QUEUE_CHAT, QUEUE_INGESTION, QUEUE_REMOVAL
+from app.core.llm_config import load_llm_config, log_llm_profile_report
 from app.core.logging import HealthCheckFilter, log_openai_retry_causes, setup_sentry
 from app.core.logging import setup_logging as setup_app_logging
 from app.services.embedder_factory import EmbedderFactory
@@ -274,6 +275,7 @@ def setup_logging() -> None:
 
 def main() -> None:
     setup_logging()
+    log_llm_profile_report(load_llm_config(None))
 
     if settings.rq_worker_count < 1:
         logger.error("RQ_WORKER_COUNT must be at least 1")

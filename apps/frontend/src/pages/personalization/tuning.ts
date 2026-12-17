@@ -1,5 +1,4 @@
-// insufficient: nothing is recommended; waiting: the setting is what a rule of thumb suggests until answers cite enough
-// documents, so nothing confirms it yet; overridden: the admin saved something other than the recommendation
+// insufficient: nothing is recommended; waiting: answers cite too few documents to recommend anything yet; overridden: the admin saved something other than the recommendation
 export type TuningStatus = 'insufficient' | 'waiting' | 'matches' | 'recommended' | 'overridden';
 
 type TuningStatusInput = {

@@ -1,0 +1,22 @@
+# unscoped-find-without-hub-authorization trusts `readable_by(...).find`; this earns that trust.
+rules:
+  - id: readable-by-must-build-on-accessible-by
+    message: |
+      unscoped-find-without-hub-authorization trusts `readable_by(...).find`, so `readable_by` must
+      build on `accessible_by` or on another model's `readable_by`.
+    languages: [ruby]
+    severity: ERROR
+    metadata:
+      cwe:
+        - "CWE-639: Authorization Bypass Through User-Controlled Key"
+      category: security
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: scope :readable_by, ...
+          - pattern: |
+              def self.readable_by(...)
+                ...
+              end
+      # Text check: semgrep patterns don't match inside lambda bodies; the lookbehind skips the method's own name.
+      - pattern-not-regex: '(?<!def self\.)\b(?:accessible_by|readable_by)\('

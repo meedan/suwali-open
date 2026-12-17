@@ -18,7 +18,7 @@ RSpec.describe HubMailer, type: :mailer do
       expect(mail.subject).to match(/New join request/i)
       expect(mail.body.encoded).to include(hub.name)
       expect(mail.body.encoded).to include(
-        "#{ENV.fetch("FRONTEND_URL", "http://localhost:5173")}/dashboard?hubSettings=team"
+        "#{ENV.fetch("FRONTEND_URL", "http://localhost:5173")}/hub/#{hub.id}/dashboard?hubSettings=team"
       )
     end
   end
@@ -43,6 +43,10 @@ RSpec.describe HubMailer, type: :mailer do
 
       url = mail.body.encoded[%r{href="([^"]*/invite\?token=[\w-]+)"}, 1]
       expect(mail.body.encoded).to include(">#{url}</a>")
+    end
+
+    it "names the hub to ask for a new invitation" do
+      expect(HubMailer.invitation(invitation).body.encoded).to include("ask an admin of Newsroom to send a new one")
     end
 
     it "names the inviter by email when they have no name" do
@@ -87,7 +91,7 @@ RSpec.describe HubMailer, type: :mailer do
       expect(mail.to).to eq([user.email])
       expect(mail.subject).to match(/Welcome to #{hub.name}/i)
       expect(mail.body.encoded).to include(hub.name)
-      expect(mail.body.encoded).to include(ENV.fetch("FRONTEND_URL", "http://localhost:5173"))
+      expect(mail.body.encoded).to include("#{ENV.fetch("FRONTEND_URL", "http://localhost:5173")}/hub/#{hub.id}/dashboard")
     end
   end
 
@@ -102,7 +106,7 @@ RSpec.describe HubMailer, type: :mailer do
 
     describe "trial_welcome" do
       it "sends to user with correct subject and body" do
-        mail = HubMailer.trial_welcome(user)
+        mail = HubMailer.trial_welcome(user.email, user.name, "Newsroom")
 
         expect(mail.to).to eq([user.email])
         expect(mail.subject).to eq(I18n.t("mailer_hub_trial_welcome_subject"))
@@ -114,7 +118,7 @@ RSpec.describe HubMailer, type: :mailer do
 
     describe "trial_halfway" do
       it "sends to user with correct subject and body" do
-        mail = HubMailer.trial_halfway(user)
+        mail = HubMailer.trial_halfway(user.email, user.name, "Newsroom")
 
         expect(mail.to).to eq([user.email])
         expect(mail.subject).to eq(I18n.t("mailer_hub_trial_halfway_subject"))
@@ -125,7 +129,7 @@ RSpec.describe HubMailer, type: :mailer do
 
     describe "trial_one_week_left" do
       it "sends to user with correct subject and body" do
-        mail = HubMailer.trial_one_week_left(user)
+        mail = HubMailer.trial_one_week_left(user.email, user.name, "Newsroom")
 
         expect(mail.to).to eq([user.email])
         expect(mail.subject).to eq(I18n.t("mailer_hub_trial_one_week_left_subject"))
@@ -135,7 +139,7 @@ RSpec.describe HubMailer, type: :mailer do
 
     describe "trial_three_days_left" do
       it "sends to user with correct subject and body" do
-        mail = HubMailer.trial_three_days_left(user)
+        mail = HubMailer.trial_three_days_left(user.email, user.name, "Newsroom")
 
         expect(mail.to).to eq([user.email])
         expect(mail.subject).to eq(I18n.t("mailer_hub_trial_three_days_left_subject"))
@@ -145,7 +149,7 @@ RSpec.describe HubMailer, type: :mailer do
 
     describe "trial_ends_tomorrow" do
       it "sends to user with correct subject and body" do
-        mail = HubMailer.trial_ends_tomorrow(user)
+        mail = HubMailer.trial_ends_tomorrow(user.email, user.name, "Newsroom")
 
         expect(mail.to).to eq([user.email])
         expect(mail.subject).to eq(I18n.t("mailer_hub_trial_ends_tomorrow_subject"))
@@ -155,12 +159,19 @@ RSpec.describe HubMailer, type: :mailer do
 
     describe "trial_hub_deleted" do
       it "sends to user with correct subject and no greeting" do
-        mail = HubMailer.trial_hub_deleted(user)
+        mail = HubMailer.trial_hub_deleted(user.email, user.name, "Newsroom")
 
         expect(mail.to).to eq([user.email])
-        expect(mail.subject).to eq(I18n.t("mailer_hub_trial_hub_deleted_subject"))
-        expect(mail.body.encoded).to include("has been removed")
+        expect(mail.subject).to eq("Newsroom has been removed from Suwali")
+        expect(mail.body.encoded).to include("Your free trial of Newsroom has ended")
         expect(mail.body.encoded).not_to include("Jane")
+      end
+
+      it "escapes the hub's name" do
+        mail = HubMailer.trial_hub_deleted(user.email, user.name, "News <b>Desk</b>")
+
+        expect(mail.body.encoded).to include("News &lt;b&gt;Desk&lt;/b&gt;")
+        expect(mail.body.encoded).not_to include("<b>Desk</b>")
       end
     end
 
@@ -168,13 +179,13 @@ RSpec.describe HubMailer, type: :mailer do
       allow(ENV).to receive(:fetch).and_call_original
       allow(ENV).to receive(:fetch).with("SALES_EMAIL_FROM", anything).and_return("sales@suwali.io")
 
-      mail = HubMailer.trial_welcome(user)
+      mail = HubMailer.trial_welcome(user.email, user.name, "Newsroom")
       expect(mail.from).to eq(["sales@suwali.io"])
     end
 
     it "falls back to email when user has no name" do
       user_no_name = create(:user, name: "")
-      mail = HubMailer.trial_welcome(user_no_name)
+      mail = HubMailer.trial_welcome(user_no_name.email, user_no_name.name, "Newsroom")
 
       expect(mail.body.encoded).to include(user_no_name.email)
     end
